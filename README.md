@@ -8,7 +8,7 @@
 | --- | --- |
 | [`crates/bot-mascot-core`](crates/bot-mascot-core) | Pure-Rust geometry, signed distance field, 3D volume inference, animation, mood, gaze, and SVG engine. Zero graphics processing unit (GPU) or Document Object Model (DOM) dependencies. |
 | [`crates/bot-mascot-render`](crates/bot-mascot-render) | Cross-platform renderer with `Material::Flat` (`tiny-skia`), `Material::Fluffy` (surface-nets 3D mesh + `wgpu` fur shader), and `Material::Glass` (3D SDF + `wgpu` refraction shader). |
-| [`crates/bot-mascot-wasm`](crates/bot-mascot-wasm) | Thin WebAssembly (WASM) bindings (`~177 KiB` gzipped) using browser Canvas2D by default, with an optional `wgpu-backend` feature and a TypeScript [`mountAvatar`](crates/bot-mascot-wasm/web/mount.ts) wrapper. Prebuilt artifacts live in `crates/bot-mascot-wasm/pkg`. |
+| [`crates/bot-mascot-wasm`](crates/bot-mascot-wasm) | Thin WebAssembly (WASM) bindings (`~202 KiB` gzipped total with JS) using browser Canvas2D for `flat` and a shared WebGL2 driver for `fluffy` and `glass`, plus a TypeScript [`mountAvatar`](crates/bot-mascot-wasm/web/mount.ts) wrapper. Prebuilt artifacts live in `crates/bot-mascot-wasm/pkg`. |
 | [`apps/studio`](apps/studio) | Interactive React and Vite studio for previewing shapes, states, moods, colors, and materials in the browser. |
 | [`gallery`](gallery) | Community avatar JSON definitions and color presets. |
 

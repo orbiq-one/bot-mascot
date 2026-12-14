@@ -2,19 +2,61 @@
 /* eslint-disable */
 
 /**
+ * Pre-built 3D fluffy mesh and bounds for direct WebGL2 buffer upload.
+ */
+export class FluffyMeshData {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    readonly coarseCount: number;
+    readonly coarseStart: number;
+    readonly cx: number;
+    readonly cy: number;
+    readonly fineCount: number;
+    readonly fineStart: number;
+    readonly indices: Uint32Array;
+    readonly radius: number;
+    readonly roots: Float32Array;
+    readonly rx: number;
+    readonly ry: number;
+    readonly rz: number;
+    readonly vertices: Float32Array;
+}
+
+/**
+ * Pre-baked 3D mirror-symmetric R16F glass SDF for direct WebGL2 3D texture upload.
+ */
+export class GlassSdfData {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    readonly bottomY: number;
+    readonly boxMin: Float32Array;
+    readonly boxSpan: Float32Array;
+    readonly cx: number;
+    readonly cy: number;
+    readonly dataF16: Uint16Array;
+    readonly halfDepth: number;
+    readonly nxy: number;
+    readonly nz: number;
+    readonly radius: number;
+    readonly voxelStep: Float32Array;
+}
+
+/**
  * Zero-JSON stateful avatar handle for fast 60+ FPS web animation.
  */
 export class WasmAvatar {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Bake the 3D glass SDF (R16F u16 array) in Rust/WASM for direct WebGL2 3D texture upload.
+     * Bake the 3D glass SDF (R16F u16 array + bounds) in Rust/WASM for WebGL2 3D texture upload.
      */
-    bakeGlassSdfF16(hi_res: boolean): Uint16Array;
+    bakeGlassSdf(hi_res: boolean): GlassSdfData;
     /**
-     * Build the 3D fluffy mesh (vertices, indices, roots) in Rust/WASM for direct WebGL2 upload.
+     * Build the 3D fluffy mesh (vertices, indices, roots, bounds) in Rust/WASM for WebGL2 upload.
      */
-    buildFluffyMeshVerts(): Float32Array;
+    buildFluffyMesh(cell: number): FluffyMeshData;
     constructor(definition_json: string, depth?: number | null);
     renderSvg(time_s: number): string;
     setColor(color?: string | null): void;
@@ -27,11 +69,19 @@ export class WasmAvatar {
     setState(state?: string | null): void;
     setView(has_view: boolean, yaw: number, pitch: number): void;
     /**
+     * Stable cache key for the current avatar shape + depth.
+     */
+    shapeKey(): string;
+    /**
      * Zero-JSON, zero-copy hot path: step animator in Rust and paint directly onto browser Canvas2D!
      */
     stepAndPaintFlat(renderer: WasmAvatarRenderer, canvas: HTMLCanvasElement, now_ms: number, time_s: number, has_target: boolean, target_x: number, target_y: number, hold: boolean, pixels: number): void;
     stepAndPaintGpu(renderer: WasmAvatarRenderer, canvas: HTMLCanvasElement, now_ms: number, time_s: number, has_target: boolean, target_x: number, target_y: number, hold: boolean, pixels: number): void;
     stepFrameCount(now_ms: number, time_s: number, has_target: boolean, target_x: number, target_y: number, hold: boolean, pixels: number): number;
+    /**
+     * Step the animator and return all per-frame data needed by the thin WebGL2 fluffy/glass renderer.
+     */
+    stepMaterialFrameJson(now_ms: number, time_s: number, has_target: boolean, target_x: number, target_y: number, hold: boolean, pixels: number): string;
 }
 
 /**
@@ -71,20 +121,46 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_fluffymeshdata_free: (a: number, b: number) => void;
+    readonly __wbg_glasssdfdata_free: (a: number, b: number) => void;
     readonly __wbg_wasmavatar_free: (a: number, b: number) => void;
     readonly __wbg_wasmavatarrenderer_free: (a: number, b: number) => void;
     readonly avatarFrameJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly dyeRampRgba: (a: number, b: number) => [number, number];
     readonly examplesJson: () => [number, number];
+    readonly fluffymeshdata_coarseCount: (a: number) => number;
+    readonly fluffymeshdata_coarseStart: (a: number) => number;
+    readonly fluffymeshdata_cx: (a: number) => number;
+    readonly fluffymeshdata_cy: (a: number) => number;
+    readonly fluffymeshdata_fineCount: (a: number) => number;
+    readonly fluffymeshdata_fineStart: (a: number) => number;
+    readonly fluffymeshdata_indices: (a: number) => [number, number];
+    readonly fluffymeshdata_radius: (a: number) => number;
+    readonly fluffymeshdata_roots: (a: number) => [number, number];
+    readonly fluffymeshdata_rx: (a: number) => number;
+    readonly fluffymeshdata_ry: (a: number) => number;
+    readonly fluffymeshdata_rz: (a: number) => number;
+    readonly fluffymeshdata_vertices: (a: number) => [number, number];
     readonly getExampleJson: (a: number, b: number) => [number, number];
+    readonly glasssdfdata_bottomY: (a: number) => number;
+    readonly glasssdfdata_boxMin: (a: number) => [number, number];
+    readonly glasssdfdata_boxSpan: (a: number) => [number, number];
+    readonly glasssdfdata_cx: (a: number) => number;
+    readonly glasssdfdata_cy: (a: number) => number;
+    readonly glasssdfdata_dataF16: (a: number) => [number, number];
+    readonly glasssdfdata_halfDepth: (a: number) => number;
+    readonly glasssdfdata_nxy: (a: number) => number;
+    readonly glasssdfdata_nz: (a: number) => number;
+    readonly glasssdfdata_radius: (a: number) => number;
+    readonly glasssdfdata_voxelStep: (a: number) => [number, number];
     readonly pointerGaze: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly renderAvatarScene: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly renderAvatarSvg: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly sceneFrameJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly validateAvatarJson: (a: number, b: number) => [number, number];
     readonly wasmMemoryBytes: () => number;
-    readonly wasmavatar_bakeGlassSdfF16: (a: number, b: number) => [number, number];
-    readonly wasmavatar_buildFluffyMeshVerts: (a: number) => [number, number];
+    readonly wasmavatar_bakeGlassSdf: (a: number, b: number) => number;
+    readonly wasmavatar_buildFluffyMesh: (a: number, b: number) => number;
     readonly wasmavatar_new: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly wasmavatar_renderSvg: (a: number, b: number) => [number, number];
     readonly wasmavatar_setColor: (a: number, b: number, c: number) => void;
@@ -96,9 +172,11 @@ export interface InitOutput {
     readonly wasmavatar_setReducedMotion: (a: number, b: number) => void;
     readonly wasmavatar_setState: (a: number, b: number, c: number) => void;
     readonly wasmavatar_setView: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmavatar_shapeKey: (a: number) => [number, number];
     readonly wasmavatar_stepAndPaintFlat: (a: number, b: number, c: any, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number];
     readonly wasmavatar_stepAndPaintGpu: (a: number, b: number, c: any, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number];
     readonly wasmavatar_stepFrameCount: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => number;
+    readonly wasmavatar_stepMaterialFrameJson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly wasmavatarrenderer_initGpu: (a: number) => [number, number];
     readonly wasmavatarrenderer_new: () => number;
     readonly __wbindgen_exn_store: (a: number) => void;

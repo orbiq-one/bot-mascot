@@ -1,7 +1,14 @@
 /**
  * Drop-in `mountAvatar` TypeScript wrapper backed by `bot-mascot-wasm`.
- * Uses the zero-JSON `WasmAvatar` handle for 60+ FPS live animation.
+ * Uses Canvas2D for `flat` and a shared WebGL2 shader driver for `fluffy` and `glass`.
  */
+import {
+  SharedWebGLRenderer,
+  compositeMaterialToCanvas,
+  type FluffyMeshDataHandle,
+  type GlassSdfDataHandle,
+  type MaterialFramePayload,
+} from './webgl';
 
 export type AvatarState = 'idle' | 'thinking' | 'working' | 'waiting' | 'blocked' | 'done';
 export type AvatarMood = 'neutral' | 'happy';
@@ -66,6 +73,17 @@ export interface WasmAvatarHandle {
     hold: boolean,
     pixels: number,
   ): void;
+  buildFluffyMesh(cell: number): FluffyMeshDataHandle;
+  bakeGlassSdf(hiRes: boolean): GlassSdfDataHandle;
+  stepMaterialFrameJson(
+    nowMs: number,
+    timeS: number,
+    hasTarget: boolean,
+    targetX: number,
+    targetY: number,
+    hold: boolean,
+    pixels: number,
+  ): string;
   stepAndPaintGpu(
     renderer: unknown,
     canvas: HTMLCanvasElement,
@@ -81,6 +99,7 @@ export interface WasmAvatarHandle {
 }
 
 export interface WasmBindings {
+  dyeRampRgba(colorHex: string): Uint8Array;
   pointerGaze(
     px: number,
     py: number,
@@ -99,7 +118,14 @@ export interface WasmBindings {
 }
 
 let sharedRenderer: InstanceType<WasmBindings['WasmAvatarRenderer']> | null = null;
-let gpuInitPromise: Promise<void> | null = null;
+let sharedWebGL: SharedWebGLRenderer | null | undefined = undefined;
+
+function getWebGLRenderer(): SharedWebGLRenderer | null {
+  if (sharedWebGL === undefined) {
+    sharedWebGL = SharedWebGLRenderer.tryCreate();
+  }
+  return sharedWebGL;
+}
 
 function materialNameOf(m: AvatarMaterial | undefined): 'flat' | 'fluffy' | 'glass' {
   if (!m || m === 'flat') return 'flat';
@@ -123,7 +149,6 @@ export function mountAvatar(
   let destroyed = false;
   let rafId = 0;
   let pointer: { x: number; y: number } | null = null;
-  let inFlight = false;
   let lastDef = opts.definition;
   const startedAt = performance.now();
 
@@ -210,7 +235,7 @@ export function mountAvatar(
       ty = g[1];
     }
 
-    if (mat === 'flat') {
+    if (mat === 'flat' || opts.depth === 0) {
       if (canvas.parentElement !== element) element.replaceChildren(canvas);
       handle.stepAndPaintFlat(
         sharedRenderer,
@@ -223,15 +248,12 @@ export function mountAvatar(
         opts.holdGaze === true,
         pixels,
       );
-    } else if (!inFlight) {
+    } else {
       if (canvas.parentElement !== element) element.replaceChildren(canvas);
-      inFlight = true;
-      gpuInitPromise ??= Promise.resolve().then(() => sharedRenderer!.initGpu()).catch(() => {});
-      gpuInitPromise
-        .then(() =>
-          handle.stepAndPaintGpu(
-            sharedRenderer,
-            canvas,
+      const glr = getWebGLRenderer();
+      if (glr) {
+        const frame = JSON.parse(
+          handle.stepMaterialFrameJson(
             now,
             timeS,
             hasTarget,
@@ -240,10 +262,26 @@ export function mountAvatar(
             opts.holdGaze === true,
             pixels,
           ),
-        )
-        .finally(() => {
-          inFlight = false;
-        });
+        ) as MaterialFramePayload;
+        const scale = pixels / 100;
+        const coat =
+          mat === 'fluffy'
+            ? glr.renderFluffy(handle, wasm.dyeRampRgba, frame, scale)
+            : glr.renderGlass(handle, frame, scale);
+        compositeMaterialToCanvas(glr, canvas, frame, coat, pixels);
+      } else {
+        handle.stepAndPaintFlat(
+          sharedRenderer,
+          canvas,
+          now,
+          timeS,
+          hasTarget,
+          tx,
+          ty,
+          opts.holdGaze === true,
+          pixels,
+        );
+      }
     }
   };
 

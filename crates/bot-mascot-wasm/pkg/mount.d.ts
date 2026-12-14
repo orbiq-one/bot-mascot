@@ -1,7 +1,8 @@
 /**
  * Drop-in `mountAvatar` TypeScript wrapper backed by `bot-mascot-wasm`.
- * Uses the zero-JSON `WasmAvatar` handle for 60+ FPS live animation.
+ * Uses Canvas2D for `flat` and a shared WebGL2 shader driver for `fluffy` and `glass`.
  */
+import { type FluffyMeshDataHandle, type GlassSdfDataHandle } from './webgl';
 export type AvatarState = 'idle' | 'thinking' | 'working' | 'waiting' | 'blocked' | 'done';
 export type AvatarMood = 'neutral' | 'happy';
 export interface AvatarDefinition {
@@ -62,10 +63,14 @@ export interface WasmAvatarHandle {
     setMaterial(material: string): void;
     renderSvg(timeS: number): string;
     stepAndPaintFlat(renderer: unknown, canvas: HTMLCanvasElement, nowMs: number, timeS: number, hasTarget: boolean, targetX: number, targetY: number, hold: boolean, pixels: number): void;
+    buildFluffyMesh(cell: number): FluffyMeshDataHandle;
+    bakeGlassSdf(hiRes: boolean): GlassSdfDataHandle;
+    stepMaterialFrameJson(nowMs: number, timeS: number, hasTarget: boolean, targetX: number, targetY: number, hold: boolean, pixels: number): string;
     stepAndPaintGpu(renderer: unknown, canvas: HTMLCanvasElement, nowMs: number, timeS: number, hasTarget: boolean, targetX: number, targetY: number, hold: boolean, pixels: number): void | Promise<void>;
     free(): void;
 }
 export interface WasmBindings {
+    dyeRampRgba(colorHex: string): Uint8Array;
     pointerGaze(px: number, py: number, left: number, top: number, width: number, height: number, originX: number, originY: number): Float64Array | number[];
     WasmAvatar: new (definitionJson: string, depth?: number) => WasmAvatarHandle;
     WasmAvatarRenderer: new () => {

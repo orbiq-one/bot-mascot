@@ -1,6 +1,234 @@
 /* @ts-self-types="./bot_mascot_wasm.d.ts" */
 
 /**
+ * Pre-built 3D fluffy mesh and bounds for direct WebGL2 buffer upload.
+ */
+export class FluffyMeshData {
+    static __wrap(ptr) {
+        const obj = Object.create(FluffyMeshData.prototype);
+        obj.__wbg_ptr = ptr;
+        FluffyMeshDataFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        FluffyMeshDataFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_fluffymeshdata_free(ptr, 0);
+    }
+    /**
+     * @returns {number}
+     */
+    get coarseCount() {
+        const ret = wasm.fluffymeshdata_coarseCount(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get coarseStart() {
+        const ret = wasm.fluffymeshdata_coarseStart(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get cx() {
+        const ret = wasm.fluffymeshdata_cx(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    get cy() {
+        const ret = wasm.fluffymeshdata_cy(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    get fineCount() {
+        const ret = wasm.fluffymeshdata_fineCount(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get fineStart() {
+        const ret = wasm.fluffymeshdata_fineStart(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {Uint32Array}
+     */
+    get indices() {
+        const ret = wasm.fluffymeshdata_indices(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * @returns {number}
+     */
+    get radius() {
+        const ret = wasm.fluffymeshdata_radius(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {Float32Array}
+     */
+    get roots() {
+        const ret = wasm.fluffymeshdata_roots(this.__wbg_ptr);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * @returns {number}
+     */
+    get rx() {
+        const ret = wasm.fluffymeshdata_rx(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    get ry() {
+        const ret = wasm.fluffymeshdata_ry(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    get rz() {
+        const ret = wasm.fluffymeshdata_rz(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {Float32Array}
+     */
+    get vertices() {
+        const ret = wasm.fluffymeshdata_vertices(this.__wbg_ptr);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+}
+if (Symbol.dispose) FluffyMeshData.prototype[Symbol.dispose] = FluffyMeshData.prototype.free;
+
+/**
+ * Pre-baked 3D mirror-symmetric R16F glass SDF for direct WebGL2 3D texture upload.
+ */
+export class GlassSdfData {
+    static __wrap(ptr) {
+        const obj = Object.create(GlassSdfData.prototype);
+        obj.__wbg_ptr = ptr;
+        GlassSdfDataFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        GlassSdfDataFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_glasssdfdata_free(ptr, 0);
+    }
+    /**
+     * @returns {number}
+     */
+    get bottomY() {
+        const ret = wasm.glasssdfdata_bottomY(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {Float32Array}
+     */
+    get boxMin() {
+        const ret = wasm.glasssdfdata_boxMin(this.__wbg_ptr);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * @returns {Float32Array}
+     */
+    get boxSpan() {
+        const ret = wasm.glasssdfdata_boxSpan(this.__wbg_ptr);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * @returns {number}
+     */
+    get cx() {
+        const ret = wasm.glasssdfdata_cx(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    get cy() {
+        const ret = wasm.glasssdfdata_cy(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {Uint16Array}
+     */
+    get dataF16() {
+        const ret = wasm.glasssdfdata_dataF16(this.__wbg_ptr);
+        var v1 = getArrayU16FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 2, 2);
+        return v1;
+    }
+    /**
+     * @returns {number}
+     */
+    get halfDepth() {
+        const ret = wasm.glasssdfdata_halfDepth(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    get nxy() {
+        const ret = wasm.glasssdfdata_nxy(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get nz() {
+        const ret = wasm.glasssdfdata_nz(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get radius() {
+        const ret = wasm.glasssdfdata_radius(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {Float32Array}
+     */
+    get voxelStep() {
+        const ret = wasm.glasssdfdata_voxelStep(this.__wbg_ptr);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+}
+if (Symbol.dispose) GlassSdfData.prototype[Symbol.dispose] = GlassSdfData.prototype.free;
+
+/**
  * Zero-JSON stateful avatar handle for fast 60+ FPS web animation.
  */
 export class WasmAvatar {
@@ -15,25 +243,22 @@ export class WasmAvatar {
         wasm.__wbg_wasmavatar_free(ptr, 0);
     }
     /**
-     * Bake the 3D glass SDF (R16F u16 array) in Rust/WASM for direct WebGL2 3D texture upload.
+     * Bake the 3D glass SDF (R16F u16 array + bounds) in Rust/WASM for WebGL2 3D texture upload.
      * @param {boolean} hi_res
-     * @returns {Uint16Array}
+     * @returns {GlassSdfData}
      */
-    bakeGlassSdfF16(hi_res) {
-        const ret = wasm.wasmavatar_bakeGlassSdfF16(this.__wbg_ptr, hi_res);
-        var v1 = getArrayU16FromWasm0(ret[0], ret[1]).slice();
-        wasm.__wbindgen_free(ret[0], ret[1] * 2, 2);
-        return v1;
+    bakeGlassSdf(hi_res) {
+        const ret = wasm.wasmavatar_bakeGlassSdf(this.__wbg_ptr, hi_res);
+        return GlassSdfData.__wrap(ret);
     }
     /**
-     * Build the 3D fluffy mesh (vertices, indices, roots) in Rust/WASM for direct WebGL2 upload.
-     * @returns {Float32Array}
+     * Build the 3D fluffy mesh (vertices, indices, roots, bounds) in Rust/WASM for WebGL2 upload.
+     * @param {number} cell
+     * @returns {FluffyMeshData}
      */
-    buildFluffyMeshVerts() {
-        const ret = wasm.wasmavatar_buildFluffyMeshVerts(this.__wbg_ptr);
-        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
-        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
-        return v1;
+    buildFluffyMesh(cell) {
+        const ret = wasm.wasmavatar_buildFluffyMesh(this.__wbg_ptr, cell);
+        return FluffyMeshData.__wrap(ret);
     }
     /**
      * @param {string} definition_json
@@ -142,6 +367,22 @@ export class WasmAvatar {
         wasm.wasmavatar_setView(this.__wbg_ptr, has_view, yaw, pitch);
     }
     /**
+     * Stable cache key for the current avatar shape + depth.
+     * @returns {string}
+     */
+    shapeKey() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.wasmavatar_shapeKey(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
      * Zero-JSON, zero-copy hot path: step animator in Rust and paint directly onto browser Canvas2D!
      * @param {WasmAvatarRenderer} renderer
      * @param {HTMLCanvasElement} canvas
@@ -191,6 +432,29 @@ export class WasmAvatar {
     stepFrameCount(now_ms, time_s, has_target, target_x, target_y, hold, pixels) {
         const ret = wasm.wasmavatar_stepFrameCount(this.__wbg_ptr, now_ms, time_s, has_target, target_x, target_y, hold, pixels);
         return ret >>> 0;
+    }
+    /**
+     * Step the animator and return all per-frame data needed by the thin WebGL2 fluffy/glass renderer.
+     * @param {number} now_ms
+     * @param {number} time_s
+     * @param {boolean} has_target
+     * @param {number} target_x
+     * @param {number} target_y
+     * @param {boolean} hold
+     * @param {number} pixels
+     * @returns {string}
+     */
+    stepMaterialFrameJson(now_ms, time_s, has_target, target_x, target_y, hold, pixels) {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.wasmavatar_stepMaterialFrameJson(this.__wbg_ptr, now_ms, time_s, has_target, target_x, target_y, hold, pixels);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
     }
 }
 if (Symbol.dispose) WasmAvatar.prototype[Symbol.dispose] = WasmAvatar.prototype.free;
@@ -572,6 +836,12 @@ function __wbg_get_imports() {
 }
 
 const __wbindgen_enum_CanvasWindingRule = ["nonzero", "evenodd"];
+const FluffyMeshDataFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_fluffymeshdata_free(ptr, 1));
+const GlassSdfDataFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_glasssdfdata_free(ptr, 1));
 const WasmAvatarFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_wasmavatar_free(ptr, 1));
@@ -606,6 +876,11 @@ function getArrayU16FromWasm0(ptr, len) {
     return getUint16ArrayMemory0().subarray(ptr / 2, ptr / 2 + len);
 }
 
+function getArrayU32FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getUint32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
+}
+
 function getArrayU8FromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
@@ -638,6 +913,14 @@ function getUint16ArrayMemory0() {
         cachedUint16ArrayMemory0 = new Uint16Array(wasm.memory.buffer);
     }
     return cachedUint16ArrayMemory0;
+}
+
+let cachedUint32ArrayMemory0 = null;
+function getUint32ArrayMemory0() {
+    if (cachedUint32ArrayMemory0 === null || cachedUint32ArrayMemory0.byteLength === 0) {
+        cachedUint32ArrayMemory0 = new Uint32Array(wasm.memory.buffer);
+    }
+    return cachedUint32ArrayMemory0;
 }
 
 let cachedUint8ArrayMemory0 = null;
@@ -741,6 +1024,7 @@ function __wbg_finalize_init(instance, module) {
     cachedFloat32ArrayMemory0 = null;
     cachedFloat64ArrayMemory0 = null;
     cachedUint16ArrayMemory0 = null;
+    cachedUint32ArrayMemory0 = null;
     cachedUint8ArrayMemory0 = null;
     wasm.__wbindgen_start();
     return wasm;

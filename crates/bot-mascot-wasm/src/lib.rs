@@ -13,12 +13,13 @@ use bot_mascot_core::{
     render_avatar_scene, render_avatar_svg, scene_frame, validate_avatar_value, Animator,
     AnimatorInput, AvatarDefinition, AvatarMood, AvatarMotion, AvatarState, EyeMark, FrameShape,
     GazeTarget, PreparedAvatar, Rect, RenderOptions, StateInput, ValidationResult, ViewRotation,
+    DEFAULT_COLOR, DEFAULT_DEPTH, DEFAULT_EYE_COLOR,
 };
 use bot_mascot_render::fluffy::{build_mesh, dye_ramp, MeshOptions};
 use bot_mascot_render::glass::{bake_volume_3d, GRID_HI, GRID_LO};
 use bot_mascot_render::shape::MaterialShape;
 use bot_mascot_render::Material;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
 use web_sys::{CanvasRenderingContext2d, CanvasWindingRule, HtmlCanvasElement, Path2d};
@@ -172,6 +173,254 @@ pub fn dye_ramp_rgba(color_hex: &str) -> Vec<u8> {
     dye_ramp(rgb)
 }
 
+/// Pre-built 3D fluffy mesh and bounds for direct WebGL2 buffer upload.
+#[wasm_bindgen]
+pub struct FluffyMeshData {
+    vertices: Vec<f32>,
+    indices: Vec<u32>,
+    roots: Vec<f32>,
+    coarse_start: u32,
+    coarse_count: u32,
+    fine_start: u32,
+    fine_count: u32,
+    cx: f64,
+    cy: f64,
+    rx: f32,
+    ry: f32,
+    rz: f32,
+    radius: f64,
+}
+
+#[wasm_bindgen]
+impl FluffyMeshData {
+    #[wasm_bindgen(getter)]
+    pub fn vertices(&self) -> Vec<f32> {
+        self.vertices.clone()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn indices(&self) -> Vec<u32> {
+        self.indices.clone()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn roots(&self) -> Vec<f32> {
+        self.roots.clone()
+    }
+    #[wasm_bindgen(getter, js_name = coarseStart)]
+    pub fn coarse_start(&self) -> u32 {
+        self.coarse_start
+    }
+    #[wasm_bindgen(getter, js_name = coarseCount)]
+    pub fn coarse_count(&self) -> u32 {
+        self.coarse_count
+    }
+    #[wasm_bindgen(getter, js_name = fineStart)]
+    pub fn fine_start(&self) -> u32 {
+        self.fine_start
+    }
+    #[wasm_bindgen(getter, js_name = fineCount)]
+    pub fn fine_count(&self) -> u32 {
+        self.fine_count
+    }
+    #[wasm_bindgen(getter)]
+    pub fn cx(&self) -> f64 {
+        self.cx
+    }
+    #[wasm_bindgen(getter)]
+    pub fn cy(&self) -> f64 {
+        self.cy
+    }
+    #[wasm_bindgen(getter)]
+    pub fn rx(&self) -> f32 {
+        self.rx
+    }
+    #[wasm_bindgen(getter)]
+    pub fn ry(&self) -> f32 {
+        self.ry
+    }
+    #[wasm_bindgen(getter)]
+    pub fn rz(&self) -> f32 {
+        self.rz
+    }
+    #[wasm_bindgen(getter)]
+    pub fn radius(&self) -> f64 {
+        self.radius
+    }
+}
+
+/// Pre-baked 3D mirror-symmetric R16F glass SDF for direct WebGL2 3D texture upload.
+#[wasm_bindgen]
+pub struct GlassSdfData {
+    data_f16: Vec<u16>,
+    nxy: u32,
+    nz: u32,
+    box_min: [f32; 3],
+    box_span: [f32; 3],
+    voxel_step: [f32; 2],
+    cx: f64,
+    cy: f64,
+    bottom_y: f64,
+    radius: f64,
+    half_depth: f64,
+}
+
+#[wasm_bindgen]
+impl GlassSdfData {
+    #[wasm_bindgen(getter, js_name = dataF16)]
+    pub fn data_f16(&self) -> Vec<u16> {
+        self.data_f16.clone()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn nxy(&self) -> u32 {
+        self.nxy
+    }
+    #[wasm_bindgen(getter)]
+    pub fn nz(&self) -> u32 {
+        self.nz
+    }
+    #[wasm_bindgen(getter, js_name = boxMin)]
+    pub fn box_min(&self) -> Vec<f32> {
+        self.box_min.to_vec()
+    }
+    #[wasm_bindgen(getter, js_name = boxSpan)]
+    pub fn box_span(&self) -> Vec<f32> {
+        self.box_span.to_vec()
+    }
+    #[wasm_bindgen(getter, js_name = voxelStep)]
+    pub fn voxel_step(&self) -> Vec<f32> {
+        self.voxel_step.to_vec()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn cx(&self) -> f64 {
+        self.cx
+    }
+    #[wasm_bindgen(getter)]
+    pub fn cy(&self) -> f64 {
+        self.cy
+    }
+    #[wasm_bindgen(getter, js_name = bottomY)]
+    pub fn bottom_y(&self) -> f64 {
+        self.bottom_y
+    }
+    #[wasm_bindgen(getter)]
+    pub fn radius(&self) -> f64 {
+        self.radius
+    }
+    #[wasm_bindgen(getter, js_name = halfDepth)]
+    pub fn half_depth(&self) -> f64 {
+        self.half_depth
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MaterialEyeInfo {
+    key: String,
+    cx: f64,
+    cy: f64,
+    w: f64,
+    h: f64,
+    span: f64,
+    ez: f64,
+    dx: f64,
+    dy: f64,
+    mark: EyeMark,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum OverlayShape {
+    Mark {
+        d: String,
+        even_odd: bool,
+        matrix: [f64; 6],
+    },
+    Ribbon {
+        d: String,
+        matrix: [f64; 6],
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+        stops: Vec<String>,
+        points: Vec<[f64; 2]>,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MaterialFramePayload {
+    shape_key: String,
+    root: [f64; 6],
+    color: String,
+    ink: String,
+    color_rgb: [f32; 3],
+    ink_rgb: [f32; 3],
+    view: [f32; 9],
+    surface_scale: f64,
+    eyes: Vec<MaterialEyeInfo>,
+    back_shapes: Vec<OverlayShape>,
+    front_shapes: Vec<OverlayShape>,
+}
+
+fn path_nums_box(d: &str, reach: f64) -> (f64, f64, f64, f64) {
+    let mut xs = Vec::new();
+    let mut ys = Vec::new();
+    let bytes = d.as_bytes();
+    let mut i = 0;
+    let mut is_x = true;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c.is_ascii_digit() || c == b'-' || c == b'+' || c == b'.' {
+            let start = i;
+            i += 1;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_digit()
+                    || bytes[i] == b'.'
+                    || bytes[i] == b'e'
+                    || bytes[i] == b'E'
+                    || ((bytes[i] == b'-' || bytes[i] == b'+')
+                        && (bytes[i - 1] == b'e' || bytes[i - 1] == b'E')))
+            {
+                i += 1;
+            }
+            if let Ok(v) = d[start..i].parse::<f64>() {
+                if is_x {
+                    xs.push(v);
+                } else {
+                    ys.push(v);
+                }
+                is_x = !is_x;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    if xs.is_empty() || ys.is_empty() {
+        return (0.0, 0.0, 1.0, 1.0);
+    }
+    let min_x = xs.iter().copied().fold(f64::INFINITY, f64::min) - reach / 2.0;
+    let max_x = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max) + reach / 2.0;
+    let min_y = ys.iter().copied().fold(f64::INFINITY, f64::min) - reach / 2.0;
+    let max_y = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max) + reach / 2.0;
+    (min_x, min_y, (max_x - min_x).max(0.1), (max_y - min_y).max(0.1))
+}
+
+fn eye_mark_box(mark: &EyeMark) -> (f64, f64, f64, f64) {
+    match mark {
+        EyeMark::Pill { x, y, width, height, .. } => (*x, *y, *width, *height),
+        EyeMark::Arc { d, stroke_width } => path_nums_box(d, *stroke_width),
+        EyeMark::Path { d } => path_nums_box(d, 0.0),
+    }
+}
+
+fn eye_mark_key(mark: &EyeMark) -> String {
+    match mark {
+        EyeMark::Pill { width, height, radius, .. } => format!("{width}|{height}|{radius}"),
+        EyeMark::Arc { d, stroke_width } => format!("{stroke_width}|{d}"),
+        EyeMark::Path { d } => d.clone(),
+    }
+}
+
 /// Shared browser Canvas2D Path2D cache (replaces tiny-skia on the web with zero pixel copies).
 #[wasm_bindgen]
 pub struct WasmAvatarRenderer {
@@ -313,17 +562,199 @@ impl WasmAvatar {
         self.prepared.render_svg(&self.options)
     }
 
-    /// Build the 3D fluffy mesh (vertices, indices, roots) in Rust/WASM for direct WebGL2 upload.
-    #[wasm_bindgen(js_name = buildFluffyMeshVerts)]
-    pub fn build_fluffy_mesh_verts(&self) -> Vec<f32> {
-        build_mesh(&MaterialShape::Volume(self.prepared.volume()), MeshOptions::default()).vertices
+    /// Stable cache key for the current avatar shape + depth.
+    #[wasm_bindgen(js_name = shapeKey)]
+    pub fn shape_key(&self) -> String {
+        format!(
+            "{}|{}|{}",
+            self.def.id,
+            self.def.body.path,
+            self.options.depth.unwrap_or(DEFAULT_DEPTH)
+        )
     }
 
-    /// Bake the 3D glass SDF (R16F u16 array) in Rust/WASM for direct WebGL2 3D texture upload.
-    #[wasm_bindgen(js_name = bakeGlassSdfF16)]
-    pub fn bake_glass_sdf_f16(&self, hi_res: bool) -> Vec<u16> {
+    /// Build the 3D fluffy mesh (vertices, indices, roots, bounds) in Rust/WASM for WebGL2 upload.
+    #[wasm_bindgen(js_name = buildFluffyMesh)]
+    pub fn build_fluffy_mesh(&self, cell: f64) -> FluffyMeshData {
+        let vol = self.prepared.volume();
+        let shape = MaterialShape::Volume(vol);
+        let b = vol.bounds;
+        let rx = (b.max_x - b.min_x) / 2.0;
+        let ry = (b.max_y - b.min_y) / 2.0;
+        let rz = shape.half_depth();
+        let radius = ((rx * rx + ry * ry + rz * rz).sqrt() + 4.0).ceil();
+        let mesh = build_mesh(
+            &shape,
+            MeshOptions {
+                cell,
+                roots: true,
+                ..MeshOptions::default()
+            },
+        );
+        FluffyMeshData {
+            vertices: mesh.vertices,
+            indices: mesh.indices,
+            roots: mesh.roots,
+            coarse_start: mesh.coarse.start,
+            coarse_count: mesh.coarse.count,
+            fine_start: mesh.fine.start,
+            fine_count: mesh.fine.count,
+            cx: b.min_x + rx,
+            cy: b.min_y + ry,
+            rx: rx as f32,
+            ry: ry as f32,
+            rz: rz as f32,
+            radius,
+        }
+    }
+
+    /// Bake the 3D glass SDF (R16F u16 array + bounds) in Rust/WASM for WebGL2 3D texture upload.
+    #[wasm_bindgen(js_name = bakeGlassSdf)]
+    pub fn bake_glass_sdf(&self, hi_res: bool) -> GlassSdfData {
+        let vol = self.prepared.volume();
+        let shape = MaterialShape::Volume(vol);
+        let b = vol.bounds;
+        let rx = (b.max_x - b.min_x) / 2.0;
+        let ry = (b.max_y - b.min_y) / 2.0;
+        let rz = shape.half_depth();
+        let radius = ((rx * rx + ry * ry + rz * rz).sqrt() + 4.0).ceil();
         let (nxy, nz) = if hi_res { GRID_HI } else { GRID_LO };
-        bake_volume_3d(self.prepared.volume(), nxy, nz).data_f16
+        let sdf = bake_volume_3d(vol, nxy, nz);
+        GlassSdfData {
+            data_f16: sdf.data_f16,
+            nxy: nxy as u32,
+            nz: nz as u32,
+            box_min: sdf.box_min,
+            box_span: sdf.box_span,
+            voxel_step: sdf.voxel_step,
+            cx: b.min_x + rx,
+            cy: b.min_y + ry,
+            bottom_y: sdf.bottom_y,
+            radius,
+            half_depth: sdf.half_depth,
+        }
+    }
+
+    /// Step the animator and return all per-frame data needed by the thin WebGL2 fluffy/glass renderer.
+    #[allow(clippy::too_many_arguments)]
+    #[wasm_bindgen(js_name = stepMaterialFrameJson)]
+    pub fn step_material_frame_json(
+        &mut self,
+        now_ms: f64,
+        time_s: f64,
+        has_target: bool,
+        target_x: f64,
+        target_y: f64,
+        hold: bool,
+        pixels: u32,
+    ) -> String {
+        self.step_internal(now_ms, time_s, has_target, target_x, target_y, hold, pixels);
+        let frame = self.prepared.live_frame(&self.options);
+        let vol = self.prepared.volume();
+        let rgb: Rgb = parse_hex(&frame.color)
+            .or_else(|| parse_hex(DEFAULT_COLOR))
+            .unwrap();
+        let ink_rgb: Rgb = parse_hex(&frame.ink)
+            .or_else(|| parse_hex(DEFAULT_EYE_COLOR))
+            .unwrap();
+        let v = frame.surface.view;
+        let view = [
+            v.c_y as f32,
+            (v.s_y * v.s_p) as f32,
+            (-v.s_y * v.c_p) as f32,
+            0.0,
+            v.c_p as f32,
+            v.s_p as f32,
+            v.s_y as f32,
+            (-v.c_y * v.s_p) as f32,
+            v.facing as f32,
+        ];
+
+        let mut eyes = Vec::with_capacity(2);
+        for (slot, eye) in frame.surface.eyes.iter().take(2).enumerate() {
+            let (bx, by, bw, bh) = eye_mark_box(&eye.mark);
+            let ez = vol.eye_planes.get(slot).map(|p| p.z).unwrap_or(0.0);
+            eyes.push(MaterialEyeInfo {
+                key: eye_mark_key(&eye.mark),
+                cx: bx + bw / 2.0,
+                cy: by + bh / 2.0,
+                w: bw,
+                h: bh,
+                span: bw.max(bh) + 2.0 * 3.8,
+                ez,
+                dx: eye.dx,
+                dy: eye.dy,
+                mark: eye.mark.clone(),
+            });
+        }
+
+        let mut path_map: HashMap<&str, (&str, bool)> = HashMap::with_capacity(frame.paths.len());
+        for fp in &frame.paths {
+            path_map.insert(&fp.id, (&fp.d, fp.even_odd));
+        }
+
+        let mut back_shapes = Vec::new();
+        let mut front_shapes = Vec::new();
+        let mut seen_body = false;
+        for shape in &frame.shapes {
+            match shape {
+                FrameShape::Slice { key, path, matrix } => {
+                    if key.starts_with("mark-") {
+                        if let Some(&(d, even_odd)) = path_map.get(path.as_str()) {
+                            let item = OverlayShape::Mark {
+                                d: d.to_string(),
+                                even_odd,
+                                matrix: mat_mul(frame.root, *matrix),
+                            };
+                            if seen_body {
+                                front_shapes.push(item);
+                            } else {
+                                back_shapes.push(item);
+                            }
+                        }
+                    } else {
+                        seen_body = true;
+                    }
+                }
+                FrameShape::Eye { .. } => {}
+                FrameShape::Ribbon { d, matrix, gradient, points, .. } => {
+                    let item = OverlayShape::Ribbon {
+                        d: d.clone(),
+                        matrix: mat_mul(frame.root, *matrix),
+                        x1: gradient.x1,
+                        y1: gradient.y1,
+                        x2: gradient.x2,
+                        y2: gradient.y2,
+                        stops: gradient.stops.clone(),
+                        points: points.clone(),
+                    };
+                    if seen_body {
+                        front_shapes.push(item);
+                    } else {
+                        back_shapes.push(item);
+                    }
+                }
+            }
+        }
+
+        let payload = MaterialFramePayload {
+            shape_key: self.shape_key(),
+            root: frame.root,
+            color: frame.color,
+            ink: frame.ink,
+            color_rgb: [(rgb[0] / 255.0) as f32, (rgb[1] / 255.0) as f32, (rgb[2] / 255.0) as f32],
+            ink_rgb: [
+                (ink_rgb[0] / 255.0) as f32,
+                (ink_rgb[1] / 255.0) as f32,
+                (ink_rgb[2] / 255.0) as f32,
+            ],
+            view,
+            surface_scale: frame.surface.scale,
+            eyes,
+            back_shapes,
+            front_shapes,
+        };
+        serde_json::to_string(&payload).unwrap()
     }
 
     #[allow(clippy::too_many_arguments)]
