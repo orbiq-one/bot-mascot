@@ -1,5 +1,7 @@
 # bot-mascot
 
+> Clean-room Rust and WebAssembly port of [Open Bot Avatar (oba)](https://github.com/DominikScholz/open-bot-avatar) by Dominik Scholz.
+
 `bot-mascot` is a Rust avatar engine for native apps (Metal, Vulkan, DirectX 12) and the web (WebAssembly + Canvas2D / WebGL2). It turns a single two-dimensional Scalable Vector Graphics (SVG) silhouette into an animated, stateful bot mascot with flat vector, fluffy fur, and ray-marched glass materials.
 
 Try the interactive studio online at [orbiq-one.github.io/bot-mascot](https://orbiq-one.github.io/bot-mascot/).
