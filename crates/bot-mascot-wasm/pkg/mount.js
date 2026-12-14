@@ -123,7 +123,7 @@ function buildSocketTile(eye) {
   ctx.strokeStyle = "#ffffff";
   ctx.lineCap = "round";
   const m = eye.mark;
-  if (m.kind === "pill") {
+  if (m.shape === "pill") {
     const r = Math.min(m.radius, m.width / 2, m.height / 2);
     ctx.beginPath();
     ctx.moveTo(m.x + r, m.y);
@@ -133,7 +133,7 @@ function buildSocketTile(eye) {
     ctx.arcTo(m.x, m.y, m.x + m.width, m.y, r);
     ctx.closePath();
     ctx.fill();
-  } else if (m.kind === "arc") {
+  } else if (m.shape === "arc") {
     ctx.lineWidth = m.strokeWidth;
     ctx.stroke(new Path2D(m.d));
   } else {
@@ -204,6 +204,7 @@ function buildSocketTile(eye) {
 }
 var FLUFFY_VS = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 
 layout(location = 0) in vec3 a_position;
@@ -349,6 +350,7 @@ void main() {
 `;
 var FLUFFY_FS = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 precision highp sampler3D;
 
@@ -543,6 +545,7 @@ void main() {
 `;
 var GLASS_VS = `#version 300 es
 precision highp float;
+precision highp int;
 out vec2 v_ndc;
 void main() {
   vec2 pos[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
@@ -553,6 +556,7 @@ void main() {
 `;
 var GLASS_FS = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 precision highp sampler3D;
 

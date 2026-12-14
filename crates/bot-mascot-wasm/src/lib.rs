@@ -673,7 +673,7 @@ impl WasmAvatar {
         let mut eyes = Vec::with_capacity(2);
         for (slot, eye) in frame.surface.eyes.iter().take(2).enumerate() {
             let (bx, by, bw, bh) = eye_mark_box(&eye.mark);
-            let ez = vol.eye_planes.get(slot).map(|p| p.z).unwrap_or(0.0);
+            let ez = vol.eye_z.get(slot).copied().unwrap_or(0.0);
             eyes.push(MaterialEyeInfo {
                 key: eye_mark_key(&eye.mark),
                 cx: bx + bw / 2.0,

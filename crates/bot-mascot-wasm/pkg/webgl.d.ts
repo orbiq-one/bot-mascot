@@ -35,18 +35,18 @@ export interface GlassSdfDataHandle {
     free(): void;
 }
 export type EyeMarkJson = {
-    kind: 'pill';
+    shape: 'pill';
     x: number;
     y: number;
     width: number;
     height: number;
     radius: number;
 } | {
-    kind: 'arc';
+    shape: 'arc';
     d: string;
     strokeWidth: number;
 } | {
-    kind: 'path';
+    shape: 'path';
     d: string;
 };
 export interface MaterialEyeInfo {

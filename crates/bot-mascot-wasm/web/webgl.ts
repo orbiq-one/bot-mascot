@@ -38,9 +38,9 @@ export interface GlassSdfDataHandle {
 }
 
 export type EyeMarkJson =
-  | { kind: 'pill'; x: number; y: number; width: number; height: number; radius: number }
-  | { kind: 'arc'; d: string; strokeWidth: number }
-  | { kind: 'path'; d: string };
+  | { shape: 'pill'; x: number; y: number; width: number; height: number; radius: number }
+  | { shape: 'arc'; d: string; strokeWidth: number }
+  | { shape: 'path'; d: string };
 
 export interface MaterialEyeInfo {
   key: string;
@@ -241,7 +241,7 @@ function buildSocketTile(eye: MaterialEyeInfo): Uint8Array {
   ctx.lineCap = 'round';
 
   const m = eye.mark;
-  if (m.kind === 'pill') {
+  if (m.shape === 'pill') {
     const r = Math.min(m.radius, m.width / 2, m.height / 2);
     ctx.beginPath();
     ctx.moveTo(m.x + r, m.y);
@@ -251,7 +251,7 @@ function buildSocketTile(eye: MaterialEyeInfo): Uint8Array {
     ctx.arcTo(m.x, m.y, m.x + m.width, m.y, r);
     ctx.closePath();
     ctx.fill();
-  } else if (m.kind === 'arc') {
+  } else if (m.shape === 'arc') {
     ctx.lineWidth = m.strokeWidth;
     ctx.stroke(new Path2D(m.d));
   } else {
@@ -333,6 +333,7 @@ function buildSocketTile(eye: MaterialEyeInfo): Uint8Array {
 
 const FLUFFY_VS = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 
 layout(location = 0) in vec3 a_position;
@@ -479,6 +480,7 @@ void main() {
 
 const FLUFFY_FS = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 precision highp sampler3D;
 
@@ -674,6 +676,7 @@ void main() {
 
 const GLASS_VS = `#version 300 es
 precision highp float;
+precision highp int;
 out vec2 v_ndc;
 void main() {
   vec2 pos[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
@@ -685,6 +688,7 @@ void main() {
 
 const GLASS_FS = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 precision highp sampler3D;
 
