@@ -1,0 +1,304 @@
+//! 3D Signed Distance Field baking for the glass material (mirror-symmetric R16F).
+//! Matches Open Bot Avatar's dom/glass/renderer.ts.
+
+use bot_mascot_core::distance::{EdgeIndex, SampleGrid};
+use bot_mascot_core::path::EdgeBands;
+use bot_mascot_core::{PartKind, Volume, VolumePart};
+
+pub const GRID_HI: (usize, usize) = (104, 36);
+pub const GRID_LO: (usize, usize) = (48, 18);
+const VOL_PAD: f64 = 4.5;
+
+pub fn f32_to_f16(val: f32) -> u16 {
+    let x = val.to_bits();
+    let sign = ((x >> 16) & 0x8000) as u16;
+    let exp = (((x >> 23) & 0xff) as i32) - 127 + 15;
+    let mant = ((x >> 13) & 0x03ff) as u16;
+    if exp <= 0 {
+        return sign;
+    }
+    if exp >= 31 {
+        return sign | 0x7c00;
+    }
+    sign | ((exp as u16) << 10) | mant
+}
+
+#[inline]
+fn smax(a: f64, b: f64, k: f64) -> f64 {
+    let h = (k - (a - b).abs()).max(0.0) / k;
+    a.max(b) + h * h * k * 0.25
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_glass_part(
+    field: &mut [f32],
+    part: &VolumePart,
+    x0: f64,
+    y0: f64,
+    z0: f64,
+    step_xy: f64,
+    step_z: f64,
+    nxy: usize,
+    nz: usize,
+    first_part: bool,
+) {
+    let plane = nxy * nxy;
+    let index = EdgeIndex::new(&part.polys, part.bounds);
+    let bands = EdgeBands::new(&part.polys);
+    let dist2d = index.distances(SampleGrid {
+        x0,
+        y0,
+        step: step_xy,
+        nx: nxy,
+        ny: nxy,
+    });
+    let xs: Vec<f64> = (0..nxy).map(|i| x0 + i as f64 * step_xy).collect();
+    let mut row = vec![0u8; nxy];
+    let mut sd2d = vec![0.0f32; plane];
+    for j in 0..nxy {
+        bands.inside_row(y0 + j as f64 * step_xy, &xs, &mut row);
+        let off = j * nxy;
+        for i in 0..nxy {
+            sd2d[off + i] = if row[i] != 0 {
+                dist2d[off + i] as f32
+            } else {
+                -(dist2d[off + i] as f32)
+            };
+        }
+    }
+
+    let join_k = 1.1;
+    if let Some(axis) = part.axis
+        && (part.kind == PartKind::RevolveX || part.kind == PartKind::RevolveY)
+    {
+        let around_y = part.kind == PartKind::RevolveY;
+        let z_scale = if part.thickness > 0.01 {
+            part.depth / part.thickness
+        } else {
+            1.0
+        };
+        let inv_z = if z_scale > 0.01 { 1.0 / z_scale } else { 1.0 };
+        let scale = 1.0f64.min(z_scale);
+        let mut columns = vec![0usize; nxy];
+        let mut weights = vec![0.0f64; nxy];
+        for k in 0..nz {
+            let z = (z0 + k as f64 * step_z).abs() * inv_z;
+            if around_y || k == 0 {
+                for i in 0..nxy {
+                    let px = if around_y {
+                        axis + (xs[i] - axis).hypot(z)
+                    } else {
+                        xs[i]
+                    };
+                    let fx = (px - x0) / step_xy;
+                    let ix = (fx.floor() as isize).clamp(0, (nxy - 2) as isize) as usize;
+                    columns[i] = ix;
+                    weights[i] = (fx - ix as f64).clamp(0.0, 1.0);
+                }
+            }
+            for j in 0..nxy {
+                let y = y0 + j as f64 * step_xy;
+                let py = if around_y {
+                    y
+                } else {
+                    axis + (y - axis).hypot(z)
+                };
+                let fy = (py - y0) / step_xy;
+                let iy = (fy.floor() as isize).clamp(0, (nxy - 2) as isize) as usize;
+                let ty = (fy - iy as f64).clamp(0.0, 1.0);
+                let off = k * plane + j * nxy;
+                for i in 0..nxy {
+                    let o = iy * nxy + columns[i];
+                    let tx = weights[i];
+                    let a = sd2d[o] as f64 * (1.0 - tx) + sd2d[o + 1] as f64 * tx;
+                    let b = sd2d[o + nxy] as f64 * (1.0 - tx) + sd2d[o + nxy + 1] as f64 * tx;
+                    let d = (a * (1.0 - ty) + b * ty) * scale;
+                    let at = off + i;
+                    field[at] = if first_part {
+                        d as f32
+                    } else {
+                        smax(field[at] as f64, d, join_k) as f32
+                    };
+                }
+            }
+        }
+        return;
+    }
+
+    // Inflate part with screened Poisson interior bevel smoothing (16 Gauss-Seidel SOR passes)
+    let half = part.depth / 2.0;
+    let rxy = 1.2f64.max(part.rxy);
+    let rz = 1.2f64.max(part.rz);
+    let scale = rxy.min(rz);
+    let flat_z = (half - rz).max(0.0);
+
+    let r_cap = rxy * 1.08;
+    let smooth_l = (step_xy * 1.4).max((rxy * 0.28).min(3.4));
+    let c_lap = 2.0 * (smooth_l / step_xy) * (smooth_l / step_xy);
+
+    let pb = part.bounds;
+    let i_min = (((pb.min_x - x0) / step_xy).floor() as isize - 1).clamp(1, (nxy - 2) as isize) as usize;
+    let i_max = (((pb.max_x - x0) / step_xy).ceil() as isize + 1).clamp(1, (nxy - 2) as isize) as usize;
+    let j_min = (((pb.min_y - y0) / step_xy).floor() as isize - 1).clamp(1, (nxy - 2) as isize) as usize;
+    let j_max = (((pb.max_y - y0) / step_xy).ceil() as isize + 1).clamp(1, (nxy - 2) as isize) as usize;
+
+    let mut s_smooth = vec![0.0f32; plane];
+    for j in j_min..=j_max {
+        let off = j * nxy;
+        for i in i_min..=i_max {
+            let sd = sd2d[off + i] as f64;
+            if sd > 0.0 {
+                s_smooth[off + i] = sd.min(r_cap) as f32;
+            }
+        }
+    }
+
+    let omega = 1.25;
+    for _ in 0..16 {
+        for j in j_min..=j_max {
+            let off = j * nxy;
+            for i in i_min..=i_max {
+                let idx = off + i;
+                let sd = sd2d[idx] as f64;
+                if sd <= 0.0 {
+                    continue;
+                }
+                let sd_l = sd2d[idx - 1] as f64;
+                let sd_r = sd2d[idx + 1] as f64;
+                let sd_u = sd2d[idx - nxy] as f64;
+                let sd_d = sd2d[idx + nxy] as f64;
+
+                let t_l = if sd_l > 0.0 { 1.0 } else { (sd / (sd - sd_l)).max(0.15) };
+                let t_r = if sd_r > 0.0 { 1.0 } else { (sd / (sd - sd_r)).max(0.15) };
+                let t_u = if sd_u > 0.0 { 1.0 } else { (sd / (sd - sd_u)).max(0.15) };
+                let t_d = if sd_d > 0.0 { 1.0 } else { (sd / (sd - sd_d)).max(0.15) };
+
+                let v_l = if sd_l > 0.0 { s_smooth[idx - 1] as f64 } else { 0.0 };
+                let v_r = if sd_r > 0.0 { s_smooth[idx + 1] as f64 } else { 0.0 };
+                let v_u = if sd_u > 0.0 { s_smooth[idx - nxy] as f64 } else { 0.0 };
+                let v_d = if sd_d > 0.0 { s_smooth[idx + nxy] as f64 } else { 0.0 };
+
+                let denom = 1.0 + c_lap * (1.0 / (t_l * t_r) + 1.0 / (t_u * t_d));
+                let numer = sd.min(r_cap)
+                    + c_lap
+                        * (v_l / (t_l * (t_l + t_r))
+                            + v_r / (t_r * (t_l + t_r))
+                            + v_u / (t_u * (t_u + t_d))
+                            + v_d / (t_d * (t_u + t_d)));
+                let next = numer / denom;
+                let cur = s_smooth[idx] as f64;
+                s_smooth[idx] = (cur + omega * (next - cur)) as f32;
+            }
+        }
+    }
+
+    for j in 0..nxy {
+        let off = j * nxy;
+        for i in 0..nxy {
+            let sd = sd2d[off + i] as f64;
+            let sd_eff = if sd > 0.0 { s_smooth[off + i] as f64 } else { sd };
+            let crown = if sd > 0.0 { 0.055 * sd_eff } else { 0.0 };
+            let side = smax((rxy - sd_eff) / rxy, 0.0, 0.28);
+            for k in 0..nz {
+                let z = (z0 + k as f64 * step_z).abs();
+                let top = ((z - (flat_z + crown)) / rz).max(0.0);
+                let d = (1.0 - side.hypot(top)) * scale;
+                let at = off + i + k * plane;
+                field[at] = if first_part {
+                    d as f32
+                } else {
+                    smax(field[at] as f64, d, join_k) as f32
+                };
+            }
+        }
+    }
+}
+
+pub struct BakedVolume3D {
+    pub data_f16: Vec<u16>,
+    pub box_min: [f32; 3],
+    pub box_span: [f32; 3],
+    pub voxel_step: [f32; 2],
+    pub half_depth: f64,
+    pub bottom_y: f64,
+}
+
+pub fn bake_volume_3d(vol: &Volume, nxy: usize, nz: usize) -> BakedVolume3D {
+    let b = vol.bounds;
+    let max_half_z = vol
+        .parts
+        .iter()
+        .map(|p| p.depth / 2.0)
+        .fold(2.0f64, f64::max)
+        + 1.0;
+    let span_x = b.max_x - b.min_x + 2.0 * VOL_PAD;
+    let span_y = b.max_y - b.min_y + 2.0 * VOL_PAD;
+    let span_xy = span_x.max(span_y);
+    let cx = (b.min_x + b.max_x) / 2.0;
+    let cy = (b.min_y + b.max_y) / 2.0;
+    let x0 = cx - span_xy / 2.0;
+    let y0 = cy - span_xy / 2.0;
+    let step_xy = span_xy / (nxy - 1) as f64;
+
+    let z_max = max_half_z + VOL_PAD;
+    let step_z = z_max / (nz - 2) as f64;
+    let z0 = -step_z;
+    let span_z = step_z * (nz - 1) as f64;
+
+    let plane = nxy * nxy;
+    let mut field = vec![-1000.0f32; plane * nz];
+    for (idx, part) in vol.parts.iter().enumerate() {
+        add_glass_part(&mut field, part, x0, y0, z0, step_xy, step_z, nxy, nz, idx == 0);
+    }
+
+    let mut tmp = vec![0.0f32; field.len()];
+    for _ in 0..3 {
+        // X pass
+        for k in 0..nz {
+            let ko = k * plane;
+            for j in 0..nxy {
+                let ro = ko + j * nxy;
+                for i in 0..nxy {
+                    let im = i.saturating_sub(1);
+                    let ip = (i + 1).min(nxy - 1);
+                    tmp[ro + i] =
+                        0.13 * field[ro + im] + 0.74 * field[ro + i] + 0.13 * field[ro + ip];
+                }
+            }
+        }
+        // Y pass
+        for k in 0..nz {
+            let ko = k * plane;
+            for j in 0..nxy {
+                let jm = ko + j.saturating_sub(1) * nxy;
+                let j0 = ko + j * nxy;
+                let jp = ko + (j + 1).min(nxy - 1) * nxy;
+                for i in 0..nxy {
+                    field[j0 + i] = 0.13 * tmp[jm + i] + 0.74 * tmp[j0 + i] + 0.13 * tmp[jp + i];
+                }
+            }
+        }
+        // Z pass with symmetry at k = 1 -> k = 0 mirrors k = 2
+        for k in 1..nz {
+            let km = (if k == 1 { 2 } else { k - 1 }) * plane;
+            let k0 = k * plane;
+            let kp = (k + 1).min(nz - 1) * plane;
+            for p in 0..plane {
+                tmp[k0 + p] = 0.13 * field[km + p] + 0.74 * field[k0 + p] + 0.13 * field[kp + p];
+            }
+        }
+        let (first, rest) = tmp.split_at_mut(2 * plane);
+        first[..plane].copy_from_slice(&rest[..plane]);
+        std::mem::swap(&mut field, &mut tmp);
+    }
+
+    let data_f16: Vec<u16> = field.into_iter().map(f32_to_f16).collect();
+    BakedVolume3D {
+        data_f16,
+        box_min: [x0 as f32, y0 as f32, z0 as f32],
+        box_span: [span_xy as f32, span_xy as f32, span_z as f32],
+        voxel_step: [step_xy as f32, step_z as f32],
+        half_depth: max_half_z,
+        bottom_y: b.max_y,
+    }
+}

@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "types": ["vite/client"],
+    "paths": {
+      "open-bot-avatar": ["./src/oba-wasm.ts"],
+      "open-bot-avatar/dom": ["./src/oba-wasm.ts"],
+      "open-bot-avatar/materials/fluffy": ["./src/oba-wasm.ts"],
+      "open-bot-avatar/materials/glass": ["./src/oba-wasm.ts"]
+    }
+  },
+  "include": ["src"]
+}

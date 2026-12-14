@@ -1,0 +1,30 @@
+{
+  "name": "@orbiq-one/bot-mascot-wasm",
+  "version": "0.1.0",
+  "description": "WebAssembly bindings and TypeScript mountAvatar wrapper for bot-mascot",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/orbiq-one/bot-mascot.git",
+    "directory": "crates/bot-mascot-wasm"
+  },
+  "exports": {
+    ".": {
+      "types": "./pkg/bot_mascot_wasm.d.ts",
+      "import": "./pkg/bot_mascot_wasm.js"
+    },
+    "./mount": {
+      "types": "./web/mount.ts",
+      "import": "./web/mount.ts"
+    }
+  },
+  "files": [
+    "pkg",
+    "web"
+  ],
+  "scripts": {
+    "build": "cargo build --profile wasm-release --target wasm32-unknown-unknown -p bot-mascot-wasm && wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir pkg ../../target/wasm32-unknown-unknown/wasm-release/bot_mascot_wasm.wasm",
+    "build:wgpu": "cargo build --profile wasm-release --target wasm32-unknown-unknown -p bot-mascot-wasm --features wgpu-backend && wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir pkg ../../target/wasm32-unknown-unknown/wasm-release/bot_mascot_wasm.wasm"
+  }
+}

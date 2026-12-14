@@ -1,0 +1,1612 @@
+/*
+ * The studio (Studio.tsx) and the shared dark look. Everything is scoped to .avatar-studio, the
+ * site's root, so the short class names stay contained.
+ */
+@layer components {
+  .avatar-studio {
+    --bg: #111111;
+    --card: #1f1f1f;
+    --raised: #2a2a2a;
+    --hover: #262626;
+    --line: rgba(255, 255, 255, 0.07);
+    --line-strong: rgba(255, 255, 255, 0.14);
+    --text: #f2f2f2;
+    --muted: #9a9a9a;
+    --faint: #6f6f6f;
+    --err: #ff8a80;
+    --ok: #8fd6a8;
+    --font: "Geist Variable", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    color-scheme: dark;
+
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.45 var(--font);
+    -webkit-font-smoothing: antialiased;
+
+    button,
+    input,
+    textarea {
+      font: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+      background: none;
+      border: 0;
+      padding: 0;
+    }
+
+    button:disabled {
+      cursor: default;
+      opacity: 0.4;
+    }
+
+    :focus-visible {
+      outline: 2px solid #8a8a8a;
+      outline-offset: 2px;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    code {
+      font-family: var(--mono);
+      font-size: 0.9em;
+      color: var(--text);
+    }
+
+    .icon {
+      width: 16px;
+      height: 16px;
+      flex: none;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .avatar-view {
+      display: block;
+    }
+
+    .avatar-view svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+
+    /* Layout */
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 16px 16px 40px;
+    }
+
+    .editor {
+      width: min(100%, 440px);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* Stage */
+
+    .stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .stage-view {
+      position: relative;
+      width: 100%;
+      height: 196px;
+      display: grid;
+      place-items: center;
+      cursor: grab;
+      touch-action: none;
+      user-select: none;
+      border-radius: 20px;
+    }
+
+    .stage-view.is-dragging {
+      cursor: grabbing;
+    }
+
+    .stage-glass-caustic {
+      position: absolute;
+      bottom: 4px;
+      left: 50%;
+      width: 150px;
+      height: 36px;
+      transform: translateX(-50%);
+      pointer-events: none;
+      border-radius: 50%;
+      background:
+        radial-gradient(ellipse 36% 52% at 50% 48%, color-mix(in srgb, var(--glass-tint, #14b3a5) 68%, #ffffff 32%) 0%, color-mix(in srgb, var(--glass-tint, #14b3a5) 38%, transparent) 48%, transparent 80%),
+        radial-gradient(ellipse 68% 58% at 50% 56%, color-mix(in srgb, var(--glass-tint, #14b3a5) 36%, transparent) 0%, transparent 74%);
+      filter: blur(8px);
+      opacity: 0.78;
+    }
+
+    .stage-avatar {
+      width: 156px;
+      height: 156px;
+    }
+
+    /* In the corner under the material toggle. */
+    .stage-reset {
+      position: absolute;
+      top: 48px;
+      right: 8px;
+      width: 34px;
+      height: 34px;
+      display: grid;
+      place-items: center;
+      border-radius: 999px;
+      color: var(--muted);
+      border: 1px solid var(--line);
+      background: #181818;
+    }
+
+    .stage-reset:hover {
+      color: var(--text);
+      background: var(--hover);
+    }
+
+    /* State pills under the stage. */
+    .stage-picks {
+      display: flex;
+      justify-content: center;
+    }
+
+    /* Picker card */
+
+    .picker {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 24px;
+    }
+
+    .tabs {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .tablist {
+      display: flex;
+      gap: 2px;
+    }
+
+    .tab {
+      padding: 7px 14px;
+      border-radius: 999px;
+      color: var(--muted);
+      font-size: 15px;
+    }
+
+    .tab:hover {
+      color: var(--text);
+    }
+
+    .tab.is-on {
+      color: var(--text);
+      background: var(--raised);
+    }
+
+    /* The panels round off with the card (which doesn't clip, so the settings popover can overhang it). */
+    .tabpanel {
+      padding: 18px 18px 16px;
+      border-bottom-left-radius: inherit;
+      border-bottom-right-radius: inherit;
+    }
+
+    /* Bot tab: the avatars scroll; the colors for the selected one stay in a bar at the bottom. */
+
+    .tabpanel.tabpanel-bot {
+      padding: 0;
+    }
+
+    .tabpanel-bot:not([hidden]) {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .bot {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .bots-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: 14px 16px;
+      scrollbar-width: thin;
+      scrollbar-color: #3a3a3a transparent;
+    }
+
+    /* Five per row. Each cell is the hit target; the drawing takes most of it. */
+    .bots {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+
+    .bot-cell {
+      width: 100%;
+      aspect-ratio: 10 / 9;
+      display: grid;
+      place-items: center;
+      border-radius: 18px;
+    }
+
+    .bot-cell:focus-visible {
+      outline-offset: -2px;
+    }
+
+    .bot-thumb {
+      position: relative;
+      display: block;
+      width: 82%;
+      aspect-ratio: 1;
+    }
+
+    .bot-thumb .avatar-view {
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Ring that follows the silhouette (see studio/outline.ts): faint on hover, muted gray when selected. */
+    .bot-ring {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      color: #303030;
+    }
+
+    .bot-cell.is-on .bot-ring {
+      color: #484848;
+    }
+
+    .bot-ring svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+
+    .bot-new {
+      color: var(--faint);
+    }
+
+    .bot-plus {
+      width: 50%;
+      aspect-ratio: 1;
+      display: grid;
+      place-items: center;
+      border-radius: 999px;
+      border: 1.5px solid var(--line-strong);
+    }
+
+    .bot-plus .icon {
+      width: 20px;
+      height: 20px;
+    }
+
+    .bot-new:hover {
+      color: var(--text);
+    }
+
+    .bot-new:hover .bot-plus {
+      border-color: #4a4a4a;
+    }
+
+    /* The presets, then the custom color: one row when the panel is wide enough. */
+    .swatches {
+      flex: none;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+      padding: 12px 14px 14px;
+      /* One column: seven to a row, then six (the side padding leaves room for seven). */
+      padding-inline: max(14px, calc(50% - 150px));
+      border-top: 1px solid var(--line);
+    }
+
+    /* The same ring as the avatars' (studio/outline.ts): faint on hover, muted gray when selected. */
+    .swatch {
+      --ring: transparent;
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      background: var(--swatch);
+      box-shadow: 0 0 0 3px var(--card), 0 0 0 4.5px var(--ring);
+      transition: box-shadow 120ms ease;
+    }
+
+    @media (hover: hover) {
+      .swatch:hover {
+        --ring: #303030;
+      }
+    }
+
+    .swatch[aria-pressed="true"],
+    .swatch-custom.is-on {
+      --ring: #484848;
+    }
+
+    /* The custom color: a rainbow rim that opens the system color picker; once picked, its color fills the middle. */
+    .swatch-custom {
+      position: relative;
+      cursor: pointer;
+      background:
+        radial-gradient(circle, var(--card) 0 48%, transparent 50%),
+        conic-gradient(#f2384b, #f8a01c, #1fbf68, #14b3a5, #1f7cf2, #8b5cf6, #ec4899, #f2384b);
+    }
+
+    .swatch-custom.is-on {
+      background:
+        radial-gradient(circle, var(--swatch) 0 52%, transparent 54%),
+        conic-gradient(#f2384b, #f8a01c, #1fbf68, #14b3a5, #1f7cf2, #8b5cf6, #ec4899, #f2384b);
+    }
+
+    .swatch-custom input {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      opacity: 0;
+      cursor: pointer;
+    }
+
+    .swatch-custom:has(input:focus-visible) {
+      outline: 2px solid #8a8a8a;
+      outline-offset: 2px;
+    }
+
+    /* Reset, after the custom color: a swatch-sized ring with the rotate icon. */
+    .swatch.swatch-reset {
+      display: grid;
+      place-items: center;
+      background: transparent;
+      color: var(--muted);
+      box-shadow: inset 0 0 0 1px var(--line-strong);
+    }
+
+    .swatch-reset .icon {
+      width: 55%;
+      height: 55%;
+    }
+
+    .swatch.swatch-reset:hover:not(:disabled) {
+      color: var(--text);
+      background: var(--hover);
+    }
+
+    .swatch.swatch-reset:disabled {
+      opacity: 0.35;
+    }
+
+    /* Settings rows */
+
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-height: 30px;
+    }
+
+    .row-label {
+      width: 64px;
+      flex: none;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    .row-value {
+      width: 34px;
+      text-align: right;
+      font-size: 13px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    input[type="range"] {
+      flex: 1;
+      height: 20px;
+      margin: 0;
+      background: transparent;
+      appearance: none;
+    }
+
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 4px;
+      border-radius: 4px;
+      background: linear-gradient(to right, #8a8a8a var(--fill), #333 var(--fill));
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      margin-top: -6px;
+      border-radius: 50%;
+      background: #e6e6e6;
+    }
+
+    input[type="range"]::-moz-range-track {
+      height: 4px;
+      border-radius: 4px;
+      background: #333;
+    }
+
+    input[type="range"]::-moz-range-progress {
+      height: 4px;
+      border-radius: 4px;
+      background: #8a8a8a;
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 16px;
+      height: 16px;
+      border: 0;
+      border-radius: 50%;
+      background: #e6e6e6;
+    }
+
+    .studio-switch {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 30px;
+      font-size: 14px;
+      color: var(--muted);
+      cursor: pointer;
+      position: relative;
+    }
+
+    .studio-switch input {
+      position: absolute;
+      opacity: 0;
+      width: 1px;
+      height: 1px;
+    }
+
+    .switch-track {
+      width: 34px;
+      height: 20px;
+      flex: none;
+      border-radius: 999px;
+      background: #3a3a3a;
+      position: relative;
+      transition: background 120ms ease;
+    }
+
+    .switch-track::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #cfcfcf;
+      transition: transform 120ms ease;
+    }
+
+    .studio-switch input:checked + .switch-track {
+      background: #f2f2f2;
+    }
+
+    .studio-switch input:checked + .switch-track::after {
+      transform: translateX(14px);
+      background: #111;
+    }
+
+    .studio-switch input:focus-visible + .switch-track {
+      outline: 2px solid #8a8a8a;
+      outline-offset: 2px;
+    }
+
+    .studio-segmented {
+      display: inline-flex;
+      padding: 2px;
+      gap: 2px;
+      border-radius: 999px;
+      background: #171717;
+      border: 1px solid var(--line);
+    }
+
+    .studio-segmented button {
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .studio-segmented button.is-on {
+      color: var(--text);
+      background: var(--raised);
+    }
+
+    .note {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--faint);
+    }
+
+    .note-error {
+      color: var(--err);
+    }
+
+    /* Generate / Import */
+
+    .form {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .lead {
+      margin: 0 0 4px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    /*
+     * A text field as tall as its content, from --lines-min lines up to --lines-max, then it scrolls.
+     * Without field-sizing support it stays at the minimum (and its rows) and scrolls.
+     */
+    .input {
+      --pad-y: 10px;
+      --lines-min: 3;
+      --lines-max: 10;
+      display: block;
+      width: 100%;
+      padding: var(--pad-y) 14px;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      background: #171717;
+      outline: none;
+      resize: vertical;
+      field-sizing: content;
+      min-height: calc(var(--lines-min) * 1lh + 2 * var(--pad-y) + 2px);
+      max-height: calc(var(--lines-max) * 1lh + 2 * var(--pad-y) + 2px);
+    }
+
+    .input::placeholder {
+      color: var(--faint);
+    }
+
+    /* A description is usually one short sentence. */
+    .prompt {
+      --pad-y: 14px;
+      --lines-max: 8;
+      padding: var(--pad-y) 16px;
+      font-size: 16px;
+      line-height: 1.45;
+      resize: none;
+    }
+
+    /* Pasted JSON: one long line or a pretty-printed object. */
+    .json-input {
+      --lines-min: 5;
+      --lines-max: 12;
+    }
+
+    /* Empty, it keeps the sample's lines unwrapped (cut off where the field is narrow) at its minimum. */
+    .json-input:placeholder-shown {
+      max-height: calc(var(--lines-min) * 1lh + 2 * var(--pad-y) + 2px);
+      white-space: pre;
+      overflow: hidden;
+    }
+
+    .input:focus {
+      border-color: var(--line-strong);
+    }
+
+    .code {
+      font: 12.5px/1.5 var(--mono);
+    }
+
+    pre.code {
+      margin: 10px 0 0;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: #171717;
+      color: var(--muted);
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 220px;
+      overflow: auto;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 2px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 38px;
+      padding: 0 16px;
+      border-radius: 999px;
+      font-size: 14px;
+      color: var(--text);
+      background: var(--raised);
+    }
+
+    .btn:hover:not(:disabled) {
+      background: #333;
+    }
+
+    .btn-primary {
+      color: #111;
+      background: #f2f2f2;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: #fff;
+    }
+
+    .btn-block {
+      justify-content: center;
+      width: 100%;
+      height: 44px;
+      border-radius: 14px;
+      font-size: 15px;
+    }
+
+    /* A prompt button: the main action, and ▾ to pick where the prompt goes (agents.ts). */
+    /* Copy, beside a split "Open in <app>" button whose ▾ picks the app. */
+    .prompt-actions {
+      display: flex;
+      gap: 8px;
+      container-type: inline-size;
+    }
+
+    /* Narrow panels drop words before cutting labels: "T3 Code", then "Copy". */
+    @container (max-width: 400px) {
+      .prompt-actions-block .label-open-extra {
+        display: none;
+      }
+    }
+
+    @container (max-width: 360px) {
+      .prompt-actions-small .label-open-extra {
+        display: none;
+      }
+    }
+
+    @container (max-width: 330px) {
+      .label-copy-extra {
+        display: none;
+      }
+    }
+
+    @container (max-width: 300px) {
+      .prompt-actions-block .split-main .icon {
+        display: none;
+      }
+    }
+
+    /* Tiny: Copy is just its icon (it keeps its accessible name), and Open drops its arrow. */
+    @container (max-width: 240px) {
+      .prompt-copy .btn-label,
+      .split-main .icon {
+        display: none;
+      }
+
+      .prompt-copy {
+        padding: 0 11px;
+      }
+    }
+
+    /* Copy takes its label's width; "Open in <app>" the rest, shortening with an ellipsis if it must. */
+    .prompt-copy {
+      flex: none;
+    }
+
+    .prompt-actions .split {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .prompt-actions .btn {
+      justify-content: center;
+    }
+
+    .btn-label {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .split {
+      position: relative;
+      display: flex;
+    }
+
+    .split-main {
+      flex: 1;
+      min-width: 0;
+      border-top-right-radius: 0;
+      border-bottom-right-radius: 0;
+    }
+
+    .split-more {
+      flex: none;
+      padding: 0 12px;
+      border-top-left-radius: 0;
+      border-bottom-left-radius: 0;
+      box-shadow: inset 1px 0 0 rgba(0, 0, 0, 0.18);
+    }
+
+    .prompt-actions-block .btn {
+      height: 44px;
+      padding: 0 14px;
+      font-size: 15px;
+      border-radius: 14px;
+    }
+
+    .prompt-actions-block .split-main {
+      border-radius: 14px 0 0 14px;
+    }
+
+    .prompt-actions-block .split-more {
+      padding: 0 12px;
+      border-radius: 0 14px 14px 0;
+    }
+
+    .prompt-actions-small {
+      gap: 6px;
+    }
+
+    .prompt-actions-small .btn {
+      height: 32px;
+      padding: 0 12px;
+      font-size: 13px;
+    }
+
+    .prompt-actions-small .split-main {
+      padding-right: 10px;
+    }
+
+    .prompt-actions-small .split-more {
+      padding: 0 9px;
+    }
+
+    .popover-label {
+      padding: 6px 10px 4px;
+      color: var(--faint);
+      font-size: 12px;
+    }
+
+    .popover-note {
+      max-width: 210px;
+      padding: 6px 10px 4px;
+      color: var(--faint);
+      font-size: 12px;
+      line-height: 1.35;
+    }
+
+    .menu-radio {
+      padding: 7px 10px;
+    }
+
+    .menu-radio[aria-checked="true"] {
+      background: #2c2c2c;
+    }
+
+    .menu-radio[aria-checked="true"] > span::after {
+      content: " ✓";
+      color: var(--muted);
+    }
+
+    .btn-quiet {
+      background: none;
+      color: var(--muted);
+    }
+
+    .btn-sm {
+      height: 32px;
+      padding: 0 12px;
+      font-size: 13px;
+    }
+
+    .dropzone {
+      position: relative;
+    }
+
+    .dropzone-veil {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      border-radius: 14px;
+      border: 1.5px dashed #5a5a5a;
+      background: rgba(17, 17, 17, 0.88);
+      color: var(--text);
+      pointer-events: none;
+    }
+
+    .notice {
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: #181818;
+      border: 1px solid var(--line);
+      font-size: 13.5px;
+    }
+
+    .notice strong {
+      font-weight: 500;
+    }
+
+    .notice p {
+      margin: 4px 0 0;
+      color: var(--muted);
+    }
+
+    .notice-ok strong {
+      color: var(--ok);
+    }
+
+    .notice-error strong {
+      color: var(--err);
+    }
+
+    .notice ul {
+      margin: 8px 0;
+      padding-left: 18px;
+      color: var(--muted);
+    }
+
+    .notice .hints {
+      color: var(--faint);
+    }
+
+    .notice .btn {
+      margin-top: 4px;
+    }
+
+    .empty {
+      padding: 48px;
+      color: var(--muted);
+    }
+
+    @media (max-width: 480px) {
+      .app {
+        padding: 8px 10px 28px;
+      }
+
+      .stage-view {
+        height: 180px;
+      }
+
+      .stage-avatar {
+        width: 128px;
+        height: 128px;
+      }
+
+      .tabpanel {
+        padding: 14px 12px;
+      }
+
+      .tab {
+        padding: 7px 11px;
+      }
+
+      /* Seven to a row, then six: the side padding leaves room for seven. */
+      .swatches {
+        gap: 10px;
+        padding-inline: max(14px, calc(50% - 136px));
+      }
+
+      .swatch {
+        width: 30px;
+        height: 30px;
+      }
+    }
+
+    /* Tooltips: a name after a moment's hover (data-tip). Touch has no hover, and the controls keep their aria-labels. */
+
+    @media (hover: hover) {
+      [data-tip] {
+        position: relative;
+      }
+
+      [data-tip]::after {
+        content: attr(data-tip);
+        position: absolute;
+        left: 50%;
+        top: calc(100% + 2px);
+        z-index: 5;
+        transform: translate(-50%, -3px);
+        padding: 4px 9px;
+        border-radius: 8px;
+        background: #2b2b2b;
+        border: 1px solid var(--line-strong);
+        color: var(--text);
+        font-size: 12px;
+        font-weight: 400;
+        line-height: 1.35;
+        white-space: nowrap;
+        pointer-events: none;
+        opacity: 0;
+        visibility: hidden;
+        transition: opacity 100ms ease, transform 100ms ease, visibility 0s linear 100ms;
+      }
+
+      [data-tip]:hover::after {
+        opacity: 1;
+        visibility: visible;
+        transform: translate(-50%, 0);
+        transition: opacity 120ms ease 600ms, transform 120ms ease 600ms, visibility 0s linear 600ms;
+      }
+
+      /* Colors sit low in the panel: their names go above. */
+      .swatch[data-tip]::after {
+        top: auto;
+        bottom: calc(100% + 6px);
+      }
+
+      /* At the panel's right edge: aligned to the right, so they stay inside it. */
+      .tab-tools [data-tip]::after {
+        left: auto;
+        right: 0;
+        transform: translate(0, -3px);
+      }
+
+      .tab-tools [data-tip]:hover::after {
+        transform: translate(0, 0);
+      }
+
+      [aria-expanded="true"][data-tip]::after {
+        display: none;
+      }
+    }
+
+    /* Menus and popovers */
+
+    .menu {
+      position: relative;
+      display: inline-flex;
+    }
+
+    .popover {
+      position: absolute;
+      z-index: 10;
+      min-width: 210px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 6px;
+      border-radius: 14px;
+      background: #232323;
+      border: 1px solid var(--line-strong);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+    }
+
+    .popover-top {
+      bottom: calc(100% + 6px);
+      left: 0;
+    }
+
+    .popover-bottom {
+      top: calc(100% + 6px);
+      left: 0;
+    }
+
+    .popover-end {
+      left: auto;
+      right: 0;
+    }
+
+    .menu-item {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 1px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      text-align: left;
+      font-size: 14px;
+    }
+
+    .menu-item small {
+      color: var(--faint);
+      font-size: 12px;
+    }
+
+    .menu-item:hover,
+    .menu-item:focus-visible {
+      background: var(--raised);
+      outline: none;
+    }
+
+    /* Settings: a title, then one row per setting, each a label (with a line on what it does) and its control. */
+    .settings {
+      width: 288px;
+      gap: 0;
+      padding: 4px 0;
+    }
+
+    .settings-title {
+      padding: 8px 16px 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--faint);
+    }
+
+    .settings-row {
+      padding: 12px 16px;
+      border-top: 1px solid var(--line);
+    }
+
+    .settings-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .settings-label,
+    .switch-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 14px;
+      color: var(--text);
+    }
+
+    .settings-label small,
+    .switch-text small {
+      font-size: 12px;
+      line-height: 1.35;
+      color: var(--faint);
+    }
+
+    .settings .studio-switch {
+      align-items: flex-start;
+    }
+
+    .settings .switch-track {
+      margin-top: 1px;
+    }
+
+    .settings .studio-segmented {
+      display: flex;
+    }
+
+    .settings .studio-segmented button {
+      flex: 1;
+      padding: 5px 0;
+    }
+
+    /* The avatar's actions, under the moods */
+
+    .actions-bar {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      margin-top: 6px;
+    }
+
+    .actions-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .actions-row .btn .icon:last-child {
+      width: 14px;
+      height: 14px;
+      margin-left: -2px;
+      opacity: 0.7;
+    }
+
+    .btn-icon {
+      width: 32px;
+      padding: 0;
+      justify-content: center;
+    }
+
+    .actions-bar .note {
+      max-width: 320px;
+      margin: 0;
+      text-align: center;
+    }
+
+    /* The settings gear, at the right of the tabs */
+
+    .tab-tools {
+      flex: none;
+    }
+
+    .tab.tab-icon {
+      display: grid;
+      place-items: center;
+      width: 36px;
+      height: 36px;
+      padding: 0;
+    }
+
+    .tab.tab-icon .icon {
+      width: 18px;
+      height: 18px;
+    }
+
+    /* One column: the picker takes the height the stage leaves, one size for every tab, scrolling inside. */
+    .app {
+      flex: 1;
+      min-height: 0;
+    }
+
+    .editor {
+      flex: 1;
+      min-height: 0;
+    }
+
+    .picker {
+      flex: 1;
+      min-height: 280px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .tabpanel {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      scrollbar-width: thin;
+      scrollbar-color: #3a3a3a transparent;
+    }
+
+    /* Short screens in the one-column layout: a lower stage, so the studio fits without scrolling. */
+    @media (max-height: 820px) and (min-width: 481px), (max-height: 760px) and (max-width: 480px) {
+      .stage-view {
+        height: 150px;
+      }
+
+      .app {
+        padding-bottom: 12px;
+      }
+    }
+
+    /*
+     * Landscape: the avatar on the left, the picker filling the right, and the studio exactly one
+     * window tall (site.css sizes the page). The page never scrolls; the picker's panel scrolls on its
+     * own. The selected ring in the picker names the avatar, so the name pill goes. This also covers
+     * short, wide windows down to an embedded post's size (about 465 × 350, 360 × 270 on a phone).
+     */
+    @media (min-aspect-ratio: 5/4) and (min-width: 900px), (max-height: 560px) and (min-aspect-ratio: 5/4) {
+      .app {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+        grid-template-rows: minmax(0, 1fr);
+        column-gap: 12px;
+        padding: 12px 12px 12px 16px;
+        flex: 1;
+        min-height: 0;
+      }
+
+      .editor {
+        display: contents;
+      }
+
+      .stage,
+      .picker {
+        height: 100%;
+        min-height: 0;
+      }
+
+      .stage {
+        min-width: 0;
+        gap: 8px;
+      }
+
+      .stage-view {
+        flex: 1;
+        min-height: 0;
+        height: auto;
+      }
+
+      /* Square, as the scene's container units need, sized by the column and the height left. */
+      .stage-avatar {
+        width: clamp(72px, min(100dvh - 150px, 80%), 200px);
+        height: auto;
+        aspect-ratio: 1;
+      }
+
+      .picker {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        border-radius: 20px;
+      }
+
+      .tabs {
+        padding: 5px;
+      }
+
+      .tab {
+        padding: 5px 7px;
+        font-size: 13px;
+      }
+
+      .tab-tools {
+        gap: 0;
+      }
+
+      .tab.tab-icon {
+        width: 28px;
+        height: 28px;
+      }
+
+      .tab-icon .icon {
+        width: 16px;
+        height: 16px;
+      }
+
+      .tabpanel {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        padding: 10px 12px 12px;
+        scrollbar-width: thin;
+        scrollbar-color: #3a3a3a transparent;
+      }
+
+      .bots-scroll {
+        padding: 8px 10px;
+      }
+
+      /* Motion's three choices go under their label when the panel is narrow. */
+      .row {
+        flex-wrap: wrap;
+        gap: 6px 12px;
+      }
+
+      .row-label {
+        width: auto;
+      }
+
+      /* Four bigger avatars to a row. */
+      .bots {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+
+      /* Seven to a row, then six. */
+      .swatches {
+        gap: 8px 6px;
+        padding: 8px 10px 10px;
+        padding-inline: max(10px, calc(50% - 96px));
+      }
+
+      .swatch {
+        width: 22px;
+        height: 22px;
+        box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px var(--ring);
+      }
+
+      .prompt {
+        --pad-y: 10px;
+        --lines-max: 5;
+        padding: var(--pad-y) 12px;
+        font-size: 14px;
+      }
+
+      .json-input {
+        --lines-max: 7;
+      }
+
+      .btn-block {
+        height: 38px;
+        font-size: 14px;
+      }
+
+      .prompt-actions-block .btn {
+        height: 38px;
+        font-size: 14px;
+      }
+
+      /* A post on a phone: about 360 × 270. */
+      @media (max-width: 420px) {
+        .app {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr);
+          column-gap: 10px;
+          padding: 8px 10px 10px 12px;
+        }
+
+        .tabs {
+          padding: 4px;
+        }
+
+        .tab {
+          padding: 4px 6px;
+          font-size: 12px;
+        }
+
+        .tabpanel {
+          padding: 8px 10px 10px;
+        }
+
+        .swatches {
+          gap: 6px 5px;
+          padding-inline: max(8px, calc(50% - 86px));
+        }
+
+        .swatch {
+          width: 20px;
+          height: 20px;
+        }
+      }
+
+      /*
+       * A desktop window: a big avatar, and a picker of fixed width with its usual five avatars to a
+       * row and roomier controls.
+       */
+      @media (min-height: 561px) {
+        .app {
+          grid-template-columns: minmax(0, 1fr) minmax(380px, 460px);
+          column-gap: clamp(16px, 4vw, 64px);
+          box-sizing: border-box;
+          width: 100%;
+          max-width: 1120px;
+          margin: 0 auto;
+          padding: 76px clamp(16px, 4vw, 56px) 16px;
+          /* The stage, centered beside the picker. */
+          grid-template-areas: ". picker" "stage picker" ". picker";
+          grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
+          /* The avatar's size: as big as the window's height and the left column allow. */
+          --avatar: clamp(120px, min(100dvh - 400px, 36vw), 420px);
+        }
+
+        .stage {
+          grid-area: stage;
+          height: auto;
+        }
+
+        .stage {
+          justify-content: center;
+          gap: 14px;
+        }
+
+        /* The drag area hugs the avatar, so the moods sit right under it. */
+        .stage-view {
+          flex: 0 1 auto;
+          min-height: 0;
+          width: 100%;
+          height: var(--avatar);
+        }
+
+        .stage-avatar {
+          width: var(--avatar);
+        }
+
+        /* One size whatever the tab shows; its content scrolls inside. */
+        .picker {
+          grid-area: picker;
+          height: min(100%, 540px);
+          align-self: center;
+          border-radius: 24px;
+        }
+
+        .tabs {
+          padding: 8px;
+        }
+
+        .tab {
+          padding: 7px 14px;
+          font-size: 15px;
+        }
+
+        .tab.tab-icon {
+          width: 36px;
+          height: 36px;
+        }
+
+        .tab.tab-icon .icon {
+          width: 18px;
+          height: 18px;
+        }
+
+        .tabpanel {
+          padding: 16px 18px 18px;
+        }
+
+        .bots {
+          grid-template-columns: repeat(5, minmax(0, 1fr));
+        }
+
+        .bots-scroll {
+          padding: 14px 16px;
+        }
+
+        .swatches {
+          gap: 8px 7px;
+          padding: 12px 16px 14px;
+        }
+
+        .swatch {
+          width: 26px;
+          height: 26px;
+        }
+
+        .prompt {
+          --lines-max: 8;
+          font-size: 15px;
+        }
+
+        .json-input {
+          --lines-max: 12;
+        }
+      }
+    }
+
+    /* The state: a radio group of words under the preview. */
+
+    .pills {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 2px;
+    }
+
+    .pill {
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .pill:hover {
+      color: var(--text);
+    }
+
+    .pill.is-on {
+      color: var(--text);
+      background: var(--card);
+      box-shadow: inset 0 0 0 1px var(--line-strong);
+    }
+
+    /* Six states as a 3 × 2 block on a phone instead of 5 + 1. */
+    @media (max-width: 480px) {
+      .pills-states {
+        display: grid;
+        grid-template-columns: repeat(3, auto);
+      }
+    }
+
+    /*
+     * The toggles over the top of the preview, one in each corner: the mood as a pair of eyes, the
+     * material as a pair of faces.
+     */
+
+    .stage-bar {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      right: 8px;
+      z-index: 3;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 6px;
+      /* The preview drags through the gap. */
+      pointer-events: none;
+    }
+
+    .stage-bar > * {
+      pointer-events: auto;
+      cursor: default;
+    }
+
+    .face-segmented {
+      display: flex;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 999px;
+      background: #181818;
+      border: 1px solid var(--line);
+    }
+
+    .face-option {
+      display: grid;
+      place-items: center;
+      width: 34px;
+      height: 28px;
+      border-radius: 999px;
+      color: var(--faint);
+    }
+
+    .face-option:hover {
+      color: var(--muted);
+    }
+
+    .face-option.is-on {
+      color: var(--text);
+      background: var(--raised);
+    }
+
+    .eyes-glyph,
+    .face-glyph {
+      width: 18px;
+      height: 18px;
+    }
+
+    /* The short, embedded layout: smaller pills on one line. */
+    @media (max-height: 560px) and (min-aspect-ratio: 5/4) {
+      .pill {
+        padding: 3px 9px;
+        font-size: 12px;
+      }
+
+      .pills-states {
+        display: flex;
+      }
+    }
+
+    @media (max-height: 560px) and (min-aspect-ratio: 5/4) and (max-width: 420px) {
+      .pill {
+        padding: 2px 7px;
+        font-size: 11.5px;
+      }
+    }
+
+    @media (min-aspect-ratio: 5/4) and (min-width: 900px) and (min-height: 561px) {
+      .pill {
+        padding: 5px 13px;
+        font-size: 13.5px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        transition: none !important;
+      }
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
+}
+
+html,
+body {
+  margin: 0;
+  background: #111111;
+}

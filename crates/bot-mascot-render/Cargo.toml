@@ -1,0 +1,29 @@
+[package]
+name = "bot-mascot-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "../../README.md"
+description = "Cross-platform tiny-skia (flat) and wgpu (fluffy, glass) renderer for bot-mascot"
+
+[features]
+default = ["skia", "gpu"]
+skia = ["dep:tiny-skia"]
+gpu = ["dep:wgpu", "dep:bytemuck", "skia"]
+
+[dependencies]
+bot-mascot-core = { path = "../bot-mascot-core" }
+bytemuck = { workspace = true, optional = true }
+tiny-skia = { workspace = true, optional = true }
+wgpu = { workspace = true, features = ["webgpu", "webgl"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = { workspace = true }
+
+[dev-dependencies]
+png = { workspace = true }
+serde_json = { workspace = true }
