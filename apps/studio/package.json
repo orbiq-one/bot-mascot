@@ -7,11 +7,12 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "build:wasm": "cargo build --profile wasm-release --target wasm32-unknown-unknown -p bot-mascot-wasm && wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir src/wasm ../../target/wasm32-unknown-unknown/wasm-release/bot_mascot_wasm.wasm"
+    "build:wasm": "bun run --cwd ../../crates/bot-mascot-wasm build"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource/geist-mono": "^5.3.0",
+    "@orbiq-one/bot-mascot-wasm": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

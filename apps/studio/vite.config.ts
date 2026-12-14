@@ -23,6 +23,9 @@ export default defineConfig({
       'open-bot-avatar': obaWasm,
     },
   },
+  optimizeDeps: {
+    exclude: ['@orbiq-one/bot-mascot-wasm'],
+  },
   server: {
     fs: {
       allow: ['../..'],

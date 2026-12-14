@@ -1,0 +1,79 @@
+/**
+ * Drop-in `mountAvatar` TypeScript wrapper backed by `bot-mascot-wasm`.
+ * Uses the zero-JSON `WasmAvatar` handle for 60+ FPS live animation.
+ */
+export type AvatarState = 'idle' | 'thinking' | 'working' | 'waiting' | 'blocked' | 'done';
+export type AvatarMood = 'neutral' | 'happy';
+export interface AvatarDefinition {
+    version: 1;
+    id: string;
+    name: string;
+    body: {
+        path: string;
+    };
+    eyes: {
+        x: number;
+        y: number;
+        spacing: number;
+        scale: number;
+    };
+}
+export interface MaterialToken {
+    readonly id: 'fluffy' | 'glass';
+}
+export declare const fluffy: MaterialToken;
+export declare const glass: MaterialToken;
+export type AvatarMaterial = 'flat' | MaterialToken;
+export interface AvatarOptions {
+    definition: AvatarDefinition;
+    color?: string;
+    eyeColor?: string;
+    state?: AvatarState;
+    mood?: AvatarMood;
+    followPointer?: boolean;
+    lookAt?: {
+        x: number;
+        y: number;
+    } | null;
+    holdGaze?: boolean;
+    view?: {
+        yaw: number;
+        pitch: number;
+    };
+    depth?: number;
+    reducedMotion?: boolean | 'system';
+    material?: AvatarMaterial;
+    still?: boolean;
+    label?: string;
+}
+export interface MountedAvatar {
+    update(partial: Partial<AvatarOptions>): void;
+    destroy(): void;
+}
+export interface WasmAvatarHandle {
+    setDefinition(definitionJson: string): void;
+    setDepth(depth?: number): void;
+    setColor(color?: string): void;
+    setEyeColor(eyeColor?: string): void;
+    setState(state?: string): void;
+    setMood(mood?: string): void;
+    setView(hasView: boolean, yaw: number, pitch: number): void;
+    setReducedMotion(reduced: boolean): void;
+    setMaterial(material: string): void;
+    renderSvg(timeS: number): string;
+    stepAndPaintFlat(renderer: unknown, canvas: HTMLCanvasElement, nowMs: number, timeS: number, hasTarget: boolean, targetX: number, targetY: number, hold: boolean, pixels: number): void;
+    stepAndPaintGpu(renderer: unknown, canvas: HTMLCanvasElement, nowMs: number, timeS: number, hasTarget: boolean, targetX: number, targetY: number, hold: boolean, pixels: number): void | Promise<void>;
+    free(): void;
+}
+export interface WasmBindings {
+    pointerGaze(px: number, py: number, left: number, top: number, width: number, height: number, originX: number, originY: number): Float64Array | number[];
+    WasmAvatar: new (definitionJson: string, depth?: number) => WasmAvatarHandle;
+    WasmAvatarRenderer: new () => {
+        initGpu(): void | Promise<void>;
+        free(): void;
+    };
+}
+/**
+ * Mount a live or still avatar into `element` using the zero-JSON Rust/WASM renderer.
+ */
+export declare function mountAvatar(wasm: WasmBindings, element: HTMLElement, initial: AvatarOptions): MountedAvatar;

@@ -15,16 +15,16 @@
       "import": "./pkg/bot_mascot_wasm.js"
     },
     "./mount": {
-      "types": "./web/mount.ts",
-      "import": "./web/mount.ts"
+      "types": "./pkg/mount.d.ts",
+      "import": "./pkg/mount.js"
     }
   },
   "files": [
-    "pkg",
-    "web"
+    "pkg"
   ],
   "scripts": {
-    "build": "cargo build --profile wasm-release --target wasm32-unknown-unknown -p bot-mascot-wasm && wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir pkg ../../target/wasm32-unknown-unknown/wasm-release/bot_mascot_wasm.wasm",
-    "build:wgpu": "cargo build --profile wasm-release --target wasm32-unknown-unknown -p bot-mascot-wasm --features wgpu-backend && wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir pkg ../../target/wasm32-unknown-unknown/wasm-release/bot_mascot_wasm.wasm"
+    "build:mount": "bun build web/mount.ts --outdir pkg --target browser --format esm && bunx tsc web/mount.ts --declaration --emitDeclarationOnly --outDir pkg --target ES2022 --module ESNext --moduleResolution bundler --skipLibCheck",
+    "build": "cargo build --profile wasm-release --target wasm32-unknown-unknown -p bot-mascot-wasm && wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir pkg ../../target/wasm32-unknown-unknown/wasm-release/bot_mascot_wasm.wasm && bun run build:mount",
+    "build:wgpu": "cargo build --profile wasm-release --target wasm32-unknown-unknown -p bot-mascot-wasm --features wgpu-backend && wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir pkg ../../target/wasm32-unknown-unknown/wasm-release/bot_mascot_wasm.wasm && bun run build:mount"
   }
 }

@@ -8,7 +8,7 @@
 | --- | --- |
 | [`crates/bot-mascot-core`](crates/bot-mascot-core) | Pure-Rust geometry, signed distance field, 3D volume inference, animation, mood, gaze, and SVG engine. Zero graphics processing unit (GPU) or Document Object Model (DOM) dependencies. |
 | [`crates/bot-mascot-render`](crates/bot-mascot-render) | Cross-platform renderer with `Material::Flat` (`tiny-skia`), `Material::Fluffy` (surface-nets 3D mesh + `wgpu` fur shader), and `Material::Glass` (3D SDF + `wgpu` refraction shader). |
-| [`crates/bot-mascot-wasm`](crates/bot-mascot-wasm) | Thin WebAssembly (WASM) bindings (`~177 KiB` gzipped) using browser Canvas2D by default, with an optional `wgpu-backend` feature and a TypeScript [`mountAvatar`](crates/bot-mascot-wasm/web/mount.ts) wrapper. |
+| [`crates/bot-mascot-wasm`](crates/bot-mascot-wasm) | Thin WebAssembly (WASM) bindings (`~177 KiB` gzipped) using browser Canvas2D by default, with an optional `wgpu-backend` feature and a TypeScript [`mountAvatar`](crates/bot-mascot-wasm/web/mount.ts) wrapper. Prebuilt artifacts live in `crates/bot-mascot-wasm/pkg`. |
 | [`apps/studio`](apps/studio) | Interactive React and Vite studio for previewing shapes, states, moods, colors, and materials in the browser. |
 | [`gallery`](gallery) | Community avatar JSON definitions and color presets. |
 
@@ -63,35 +63,33 @@ let straight_rgba = img.to_straight_rgba();
 
 For real-time loops, create a `PreparedAvatar` once per avatar definition and reuse it across frames instead of re-preparing geometry on every tick. To integrate with an existing `wgpu` application, construct the renderer with `AvatarRenderer::from_wgpu(device, queue)`.
 
-## Use from a web app
+## Use from a web app (Bun)
 
-The WASM crate builds to `~177 KiB` gzipped (`~148 KiB` Brotli) by painting directly to browser Canvas2D via cached `Path2D` instances while keeping geometry, animation, and 3D math in Rust.
+Prebuilt WASM and JavaScript artifacts are committed under `crates/bot-mascot-wasm/pkg`, so consumers do not need a Rust toolchain or an npm registry publish.
 
-### Build the WASM package
+### Install from GitHub
 
-1. Install the `wasm32-unknown-unknown` target and `wasm-bindgen-cli`:
+Install the package directly from GitHub with Bun:
 
-   ```sh
-   rustup target add wasm32-unknown-unknown
-   cargo install wasm-bindgen-cli
-   ```
+```sh
+bun add github:orbiq-one/bot-mascot
+```
 
-2. Build the package into `crates/bot-mascot-wasm/pkg`:
+If you use Vite, exclude `@orbiq-one/bot-mascot` from `optimizeDeps` in `vite.config.ts` so Vite preserves the WASM URL:
 
-   ```sh
-   cd crates/bot-mascot-wasm
-   pnpm run build
-   ```
-
-To include the self-contained WebGPU and WebGL2 backend for `fluffy` and `glass` inside WASM, run `pnpm run build:wgpu` instead.
+```ts
+optimizeDeps: {
+  exclude: ['@orbiq-one/bot-mascot'],
+}
+```
 
 ### Mount a live avatar in TypeScript
 
-Import the generated WASM module alongside the [`mountAvatar`](crates/bot-mascot-wasm/web/mount.ts) helper:
+Import the WASM module alongside the [`mountAvatar`](crates/bot-mascot-wasm/web/mount.ts) helper:
 
 ```ts
-import initWasm, * as wasm from '@orbiq-one/bot-mascot-wasm';
-import { mountAvatar } from '@orbiq-one/bot-mascot-wasm/mount';
+import initWasm, * as wasm from '@orbiq-one/bot-mascot';
+import { mountAvatar } from '@orbiq-one/bot-mascot/mount';
 
 await initWasm();
 
@@ -113,15 +111,32 @@ avatar.update({ state: 'done', mood: 'happy' });
 avatar.destroy();
 ```
 
+### Rebuild the WASM package from Rust
+
+If you modify Rust code, rebuild `crates/bot-mascot-wasm/pkg` with Bun:
+
+1. Install the `wasm32-unknown-unknown` target and `wasm-bindgen-cli`:
+
+   ```sh
+   rustup target add wasm32-unknown-unknown
+   cargo install wasm-bindgen-cli
+   ```
+
+2. Rebuild the thin Canvas2D WASM package (`~177 KiB` gzipped):
+
+   ```sh
+   bun run build:wasm
+   ```
+
+To include the self-contained WebGPU and WebGL2 backend for `fluffy` and `glass` inside WASM, run `bun run build:wasm:wgpu` instead.
+
 ## Run the web studio
 
-Start the local React and Vite studio to explore shapes, states, and animations:
+Install workspace dependencies with Bun and start the Vite dev server from the repository root:
 
 ```sh
-cd apps/studio
-pnpm install
-pnpm run build:wasm
-pnpm dev
+bun install
+bun run dev:studio
 ```
 
 ## Run tests and checks
@@ -136,7 +151,7 @@ cargo test --workspace
 cargo check --target wasm32-unknown-unknown -p bot-mascot-wasm
 
 # Typecheck and build the web studio
-cd apps/studio && pnpm typecheck && pnpm build
+bun run typecheck && bun run build:studio
 ```
 
 ## License

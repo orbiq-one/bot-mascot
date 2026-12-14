@@ -1,0 +1,35 @@
+{
+  "name": "@orbiq-one/bot-mascot",
+  "version": "0.1.0",
+  "description": "Rust/WASM avatar engine for native apps and the web",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/orbiq-one/bot-mascot.git"
+  },
+  "workspaces": [
+    "apps/studio",
+    "crates/bot-mascot-wasm"
+  ],
+  "exports": {
+    ".": {
+      "types": "./crates/bot-mascot-wasm/pkg/bot_mascot_wasm.d.ts",
+      "import": "./crates/bot-mascot-wasm/pkg/bot_mascot_wasm.js"
+    },
+    "./mount": {
+      "types": "./crates/bot-mascot-wasm/pkg/mount.d.ts",
+      "import": "./crates/bot-mascot-wasm/pkg/mount.js"
+    }
+  },
+  "files": [
+    "crates/bot-mascot-wasm/pkg"
+  ],
+  "scripts": {
+    "build:wasm": "bun run --cwd crates/bot-mascot-wasm build",
+    "build:wasm:wgpu": "bun run --cwd crates/bot-mascot-wasm build:wgpu",
+    "dev:studio": "bun run --cwd apps/studio dev",
+    "build:studio": "bun run --cwd apps/studio build",
+    "typecheck": "bun run --cwd apps/studio typecheck"
+  }
+}

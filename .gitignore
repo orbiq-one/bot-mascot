@@ -16,10 +16,9 @@ target
 # rustc will dump stack traces when hitting an internal compiler error to PWD
 rustc-ice-*.txt
 
-# Node / Studio / WASM build outputs
+# Node / Bun / Studio build outputs
 node_modules/
 apps/studio/dist/
-crates/bot-mascot-wasm/pkg/
 
 # OS & editor junk
 .DS_Store

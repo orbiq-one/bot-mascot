@@ -2,7 +2,7 @@
  * Drop-in `open-bot-avatar` + `open-bot-avatar/dom` + materials adapter
  * backed 100% by the clean-room Rust/WASM engine (`bot-mascot-wasm`).
  */
-import initWasmModule, * as wasm from './wasm/bot_mascot_wasm.js';
+import initWasmModule, * as wasm from '@orbiq-one/bot-mascot-wasm';
 import {
   mountAvatar as mountWasmAvatar,
   fluffy,
@@ -13,7 +13,7 @@ import {
   type AvatarOptions,
   type AvatarState,
   type MountedAvatar,
-} from '../../../crates/bot-mascot-wasm/web/mount';
+} from '@orbiq-one/bot-mascot-wasm/mount';
 
 export { fluffy, glass };
 export type { AvatarDefinition, AvatarMaterial, AvatarMood, AvatarOptions, AvatarState, MountedAvatar };
