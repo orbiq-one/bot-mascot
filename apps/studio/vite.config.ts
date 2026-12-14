@@ -6,6 +6,7 @@ const obaWasm = fileURLToPath(new URL('./src/oba-wasm.ts', import.meta.url));
 const gallery = fileURLToPath(new URL('../../gallery', import.meta.url));
 
 export default defineConfig({
+  base: './',
   plugins: [
     react(),
     {
