@@ -1,6 +1,8 @@
 # bot-mascot
 
-`bot-mascot` is a Rust avatar engine for native apps (Metal, Vulkan, DirectX 12) and the web (WebAssembly + Canvas2D / WebGPU). It turns a single two-dimensional Scalable Vector Graphics (SVG) silhouette into an animated, stateful bot mascot with flat vector, fluffy fur, and ray-marched glass materials.
+`bot-mascot` is a Rust avatar engine for native apps (Metal, Vulkan, DirectX 12) and the web (WebAssembly + Canvas2D / WebGL2). It turns a single two-dimensional Scalable Vector Graphics (SVG) silhouette into an animated, stateful bot mascot with flat vector, fluffy fur, and ray-marched glass materials.
+
+Try the interactive studio online at [orbiq-one.github.io/bot-mascot](https://orbiq-one.github.io/bot-mascot/).
 
 ## Repository layout
 
@@ -153,6 +155,10 @@ cargo check --target wasm32-unknown-unknown -p bot-mascot-wasm
 # Typecheck and build the web studio
 bun run typecheck && bun run build:studio
 ```
+
+## Credits
+
+`bot-mascot` is a clean-room Rust and WebAssembly implementation of [Open Bot Avatar (oba)](https://github.com/DominikScholz/open-bot-avatar) by Dominik Scholz. The avatar JSON specification, built-in starter shapes, gallery avatars, material shading model, and studio design originate from Open Bot Avatar.
 
 ## License
 

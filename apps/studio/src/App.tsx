@@ -14,7 +14,12 @@ export function App() {
           <span className="brand-name">Bot Mascot Studio</span>
         </a>
         <nav className="site-nav" aria-label="Site">
-          <span style={{ fontSize: '0.8rem', opacity: 0.7 }}>Rust + WASM + wgpu</span>
+          <a href="https://github.com/orbiq-one/bot-mascot" target="_blank" rel="noreferrer">
+            GitHub
+          </a>
+          <a href="https://github.com/DominikScholz/open-bot-avatar" target="_blank" rel="noreferrer">
+            Based on Open Bot Avatar
+          </a>
         </nav>
       </header>
       <Studio look={look} setLook={setLook} />
