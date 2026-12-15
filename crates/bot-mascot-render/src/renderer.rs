@@ -1,6 +1,6 @@
 use crate::flat::{hex_to_sk_color, matrix_to_skia, paint_eye_on_pixmap, paint_ribbon_on_pixmap, svg_path_to_skia};
 use crate::fluffy::{FluffyFinish, FluffyRenderer, RenderedMaterial};
-use crate::glass::GlassRenderer;
+use crate::glass::{GlassRenderer, GlassStyle};
 use crate::shape::{Capsule, MaterialShape};
 use crate::{Material, RenderedAvatar};
 use bot_mascot_core::path::{filled_area, flatten_path, parse_path, serialize_path, Bounds, Segment};
@@ -20,6 +20,7 @@ struct GpuState {
     queue: wgpu::Queue,
     fluffy: Option<FluffyRenderer>,
     glass: Option<GlassRenderer>,
+    metal: Option<GlassRenderer>,
 }
 
 /// The fluffy-renderer finish that draws `material` (matte is fluffy without the pile).
@@ -59,6 +60,7 @@ impl AvatarRenderer {
                 queue,
                 fluffy: None,
                 glass: None,
+            metal: None,
             }),
             path_cache: HashMap::new(),
             pixmap_scratch: None,
@@ -153,6 +155,7 @@ impl AvatarRenderer {
             queue,
             fluffy: None,
             glass: None,
+            metal: None,
         });
         Ok(())
     }
@@ -211,6 +214,22 @@ impl AvatarRenderer {
                 let r = gpu
                     .glass
                     .get_or_insert_with(|| GlassRenderer::new(&gpu.device, &gpu.queue));
+                Some(r.render_to_rgba(
+                    &gpu.device,
+                    &gpu.queue,
+                    shape_key,
+                    shape,
+                    view,
+                    color,
+                    ink,
+                    eyes,
+                    scale,
+                ))
+            }
+            Material::Metal => {
+                let r = gpu
+                    .metal
+                    .get_or_insert_with(|| GlassRenderer::with_style(&gpu.device, &gpu.queue, GlassStyle::Metal));
                 Some(r.render_to_rgba(
                     &gpu.device,
                     &gpu.queue,
@@ -360,6 +379,25 @@ impl AvatarRenderer {
                 let r = gpu
                     .glass
                     .get_or_insert_with(|| GlassRenderer::new(&gpu.device, &gpu.queue));
+                Some(
+                    r.render_to_rgba_async(
+                        &gpu.device,
+                        &gpu.queue,
+                        shape_key,
+                        shape,
+                        view,
+                        color,
+                        ink,
+                        eyes,
+                        scale,
+                    )
+                    .await,
+                )
+            }
+            Material::Metal => {
+                let r = gpu
+                    .metal
+                    .get_or_insert_with(|| GlassRenderer::with_style(&gpu.device, &gpu.queue, GlassStyle::Metal));
                 Some(
                     r.render_to_rgba_async(
                         &gpu.device,

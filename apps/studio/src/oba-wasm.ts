@@ -8,6 +8,7 @@ import {
   fluffy,
   glass,
   matte,
+  metal,
   type AvatarDefinition,
   type AvatarMaterial,
   type AvatarMood,
@@ -16,7 +17,7 @@ import {
   type MountedAvatar,
 } from '@orbiq-one/bot-mascot-wasm/mount';
 
-export { fluffy, glass, matte };
+export { fluffy, glass, matte, metal };
 export type { AvatarDefinition, AvatarMaterial, AvatarMood, AvatarOptions, AvatarState, MountedAvatar };
 
 export const DEFAULT_COLOR = '#ff6a1a';

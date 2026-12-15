@@ -23,6 +23,37 @@ pub fn f32_to_f16(val: f32) -> u16 {
     sign | ((exp as u16) << 10) | mant
 }
 
+/// Tunables for the shared SDF baker. `Default` is the glass look; metal tightens fillets and
+/// adds a shallow dome (port of open-bot-avatar#39 `SdfOptions`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SdfOptions {
+    /// Smooth union fillet radius where separate parts meet, viewBox units.
+    pub join_k: f64,
+    /// Smoothness of the bevel-to-face transition on inflated parts.
+    pub bevel_smooth: f64,
+    /// Convex polish along the smoothed bevel depth on inflated parts.
+    pub crown_slope: f64,
+    /// Extra macro-dome height across inflated faces (fraction of half-depth, capped).
+    pub dome_height: f64,
+    /// Separable 3D Gaussian smoothing passes.
+    pub smooth_passes: usize,
+    /// Side tap weight of each Gaussian pass.
+    pub smooth_weight: f64,
+}
+
+impl Default for SdfOptions {
+    fn default() -> Self {
+        Self {
+            join_k: 1.1,
+            bevel_smooth: 0.28,
+            crown_slope: 0.055,
+            dome_height: 0.0,
+            smooth_passes: 3,
+            smooth_weight: 0.13,
+        }
+    }
+}
+
 #[inline]
 fn smax(a: f64, b: f64, k: f64) -> f64 {
     let h = (k - (a - b).abs()).max(0.0) / k;
@@ -41,6 +72,7 @@ fn add_glass_part(
     nxy: usize,
     nz: usize,
     first_part: bool,
+    opts: &SdfOptions,
 ) {
     let plane = nxy * nxy;
     let index = EdgeIndex::new(&part.polys, part.bounds);
@@ -67,7 +99,7 @@ fn add_glass_part(
         }
     }
 
-    let join_k = 1.1;
+    let join_k = opts.join_k;
     if let Some(axis) = part.axis
         && (part.kind == PartKind::RevolveX || part.kind == PartKind::RevolveY)
     {
@@ -192,13 +224,31 @@ fn add_glass_part(
         }
     }
 
+    let pcx = (pb.min_x + pb.max_x) / 2.0;
+    let pcy = (pb.min_y + pb.max_y) / 2.0;
+    let phx = 4.0f64.max((pb.max_x - pb.min_x) / 2.0);
+    let phy = 4.0f64.max((pb.max_y - pb.min_y) / 2.0);
+    let max_dome = if opts.dome_height > 0.0 {
+        2.6f64.min(half * opts.dome_height)
+    } else {
+        0.0
+    };
+
     for j in 0..nxy {
         let off = j * nxy;
+        let dy = (y0 + j as f64 * step_xy - pcy) / phy;
         for i in 0..nxy {
             let sd = sd2d[off + i] as f64;
             let sd_eff = if sd > 0.0 { s_smooth[off + i] as f64 } else { sd };
-            let crown = if sd > 0.0 { 0.055 * sd_eff } else { 0.0 };
-            let side = smax((rxy - sd_eff) / rxy, 0.0, 0.28);
+            let mut crown = if sd > 0.0 { opts.crown_slope * sd_eff } else { 0.0 };
+            if max_dome > 0.0 && sd > 0.0 {
+                let dx = (x0 + i as f64 * step_xy - pcx) / phx;
+                let r2 = 1.0f64.min(0.82 * (dx * dx + dy * dy));
+                let t_in = 1.0f64.min(sd_eff / rxy);
+                let in_mask = t_in * t_in * (3.0 - 2.0 * t_in);
+                crown += max_dome * (1.0 - r2) * in_mask;
+            }
+            let side = smax((rxy - sd_eff) / rxy, 0.0, opts.bevel_smooth);
             for k in 0..nz {
                 let z = (z0 + k as f64 * step_z).abs();
                 let top = ((z - (flat_z + crown)) / rz).max(0.0);
@@ -224,13 +274,19 @@ pub struct BakedVolume3D {
 }
 
 pub fn bake_volume_3d(vol: &Volume, nxy: usize, nz: usize) -> BakedVolume3D {
+    bake_volume_3d_with(vol, nxy, nz, &SdfOptions::default())
+}
+
+/// [`bake_volume_3d`] with explicit [`SdfOptions`] (glass uses the defaults, metal its own).
+pub fn bake_volume_3d_with(vol: &Volume, nxy: usize, nz: usize, opts: &SdfOptions) -> BakedVolume3D {
     let b = vol.bounds;
-    let max_half_z = vol
-        .parts
-        .iter()
-        .map(|p| p.depth / 2.0)
-        .fold(2.0f64, f64::max)
-        + 1.0;
+    let max_part_half = vol.parts.iter().map(|p| p.depth / 2.0).fold(0.0f64, f64::max);
+    let dome_pad = if opts.dome_height > 0.0 {
+        2.6f64.min(max_part_half * opts.dome_height)
+    } else {
+        0.0
+    };
+    let max_half_z = max_part_half.max(2.0) + 1.0 + dome_pad;
     let span_x = b.max_x - b.min_x + 2.0 * VOL_PAD;
     let span_y = b.max_y - b.min_y + 2.0 * VOL_PAD;
     let span_xy = span_x.max(span_y);
@@ -248,11 +304,13 @@ pub fn bake_volume_3d(vol: &Volume, nxy: usize, nz: usize) -> BakedVolume3D {
     let plane = nxy * nxy;
     let mut field = vec![-1000.0f32; plane * nz];
     for (idx, part) in vol.parts.iter().enumerate() {
-        add_glass_part(&mut field, part, x0, y0, z0, step_xy, step_z, nxy, nz, idx == 0);
+        add_glass_part(&mut field, part, x0, y0, z0, step_xy, step_z, nxy, nz, idx == 0, opts);
     }
 
     let mut tmp = vec![0.0f32; field.len()];
-    for _ in 0..3 {
+    let side_w = opts.smooth_weight as f32;
+    let center_w = 1.0 - 2.0 * side_w;
+    for _ in 0..opts.smooth_passes {
         // X pass
         for k in 0..nz {
             let ko = k * plane;
@@ -262,7 +320,7 @@ pub fn bake_volume_3d(vol: &Volume, nxy: usize, nz: usize) -> BakedVolume3D {
                     let im = i.saturating_sub(1);
                     let ip = (i + 1).min(nxy - 1);
                     tmp[ro + i] =
-                        0.13 * field[ro + im] + 0.74 * field[ro + i] + 0.13 * field[ro + ip];
+                        side_w * field[ro + im] + center_w * field[ro + i] + side_w * field[ro + ip];
                 }
             }
         }
@@ -274,7 +332,7 @@ pub fn bake_volume_3d(vol: &Volume, nxy: usize, nz: usize) -> BakedVolume3D {
                 let j0 = ko + j * nxy;
                 let jp = ko + (j + 1).min(nxy - 1) * nxy;
                 for i in 0..nxy {
-                    field[j0 + i] = 0.13 * tmp[jm + i] + 0.74 * tmp[j0 + i] + 0.13 * tmp[jp + i];
+                    field[j0 + i] = side_w * tmp[jm + i] + center_w * tmp[j0 + i] + side_w * tmp[jp + i];
                 }
             }
         }
@@ -284,7 +342,7 @@ pub fn bake_volume_3d(vol: &Volume, nxy: usize, nz: usize) -> BakedVolume3D {
             let k0 = k * plane;
             let kp = (k + 1).min(nz - 1) * plane;
             for p in 0..plane {
-                tmp[k0 + p] = 0.13 * field[km + p] + 0.74 * field[k0 + p] + 0.13 * field[kp + p];
+                tmp[k0 + p] = side_w * field[km + p] + center_w * field[k0 + p] + side_w * field[kp + p];
             }
         }
         let (first, rest) = tmp.split_at_mut(2 * plane);

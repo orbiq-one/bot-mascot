@@ -22,16 +22,18 @@ pub enum Material {
     Fluffy,
     Glass,
     Matte,
+    Metal,
 }
 
 impl Material {
     /// Every built-in material, in display order. Use this (or [`Material::names`]) instead of
     /// copying the list into validators and pickers.
-    pub const ALL: [Material; 4] = [
+    pub const ALL: [Material; 5] = [
         Material::Flat,
         Material::Fluffy,
         Material::Glass,
         Material::Matte,
+        Material::Metal,
     ];
 
     /// Serializable names of every built-in material, in the order of [`Material::ALL`].
@@ -45,6 +47,7 @@ impl Material {
             "fluffy" => Some(Material::Fluffy),
             "glass" => Some(Material::Glass),
             "matte" => Some(Material::Matte),
+            "metal" => Some(Material::Metal),
             _ => None,
         }
     }
@@ -55,6 +58,7 @@ impl Material {
             Material::Fluffy => "fluffy",
             Material::Glass => "glass",
             Material::Matte => "matte",
+            Material::Metal => "metal",
         }
     }
 }

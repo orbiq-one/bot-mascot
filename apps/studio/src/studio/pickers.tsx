@@ -127,6 +127,7 @@ const MATERIALS: Choice<MaterialName>[] = [
   { value: "fluffy", label: "Fluffy", hint: "Brushed fur" },
   { value: "glass", label: "Glass", hint: "Glossy glass" },
   { value: "matte", label: "Matte", hint: "Soft clay" },
+  { value: "metal", label: "Metal", hint: "Brushed metal" },
 ];
 
 const SMOOTH_FACE = "M4 12a8 8 0 1 0 16 0a8 8 0 1 0-16 0ZM8.9 10.2a1 1 0 0 1 2 0v3.2a1 1 0 0 1-2 0ZM13.1 10.2a1 1 0 0 1 2 0v3.2a1 1 0 0 1-2 0Z";
@@ -144,6 +145,17 @@ function Face({ material }: { material: MaterialName }) {
         <path d="M8.1 8.3a5.4 5.4 0 0 1 4.6-1.7" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
         <rect x="9" y="10.4" width="1.9" height="3.2" rx="0.95" fill="currentColor" />
         <rect x="13.1" y="10.4" width="1.9" height="3.2" rx="0.95" fill="currentColor" />
+      </svg>
+    );
+  }
+  if (material === "metal") {
+    // A bevelled disc with a bright diagonal streak.
+    return (
+      <svg className="face-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="1.7" />
+        <path d="M7.4 14.6 14.6 7.4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" opacity="0.6" />
+        <rect x="8.9" y="10.2" width="2" height="3.8" rx="1" fill="currentColor" />
+        <rect x="13.1" y="10.2" width="2" height="3.8" rx="1" fill="currentColor" />
       </svg>
     );
   }
