@@ -34,6 +34,23 @@ struct FluffyUniforms {
     pass_info: [u32; 4],
 }
 
+/// How the fluffy renderer finishes the surface: a coat of fur, or the bare body lit as matte clay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FluffyFinish {
+    #[default]
+    Fluffy,
+    Matte,
+}
+
+impl FluffyFinish {
+    fn uniform(self) -> u32 {
+        match self {
+            FluffyFinish::Fluffy => 0,
+            FluffyFinish::Matte => 1,
+        }
+    }
+}
+
 pub struct RenderedMaterial {
     pub rgba: Vec<u8>,
     pub size: u32,
@@ -693,9 +710,10 @@ impl FluffyRenderer {
         ink_hex: &str,
         eyes: &[SurfaceEye],
         scale: f64,
+        finish: FluffyFinish,
     ) -> RenderedMaterial {
         let (pixels, cx, cy, radius) = self.encode_render(
-            device, queue, shape_key, shape, view, color_hex, ink_hex, eyes, scale,
+            device, queue, shape_key, shape, view, color_hex, ink_hex, eyes, scale, finish,
         );
         let tgt = self.target.as_ref().unwrap();
         let rgba = read_buffer_rgba(device, &tgt.readback_buf, pixels, tgt.bytes_per_row);
@@ -714,9 +732,10 @@ impl FluffyRenderer {
         ink_hex: &str,
         eyes: &[SurfaceEye],
         scale: f64,
+        finish: FluffyFinish,
     ) -> RenderedMaterial {
         let (pixels, cx, cy, radius) = self.encode_render(
-            device, queue, shape_key, shape, view, color_hex, ink_hex, eyes, scale,
+            device, queue, shape_key, shape, view, color_hex, ink_hex, eyes, scale, finish,
         );
         let tgt = self.target.as_ref().unwrap();
         let rgba = read_buffer_rgba_async(device, &tgt.readback_buf, pixels, tgt.bytes_per_row).await;
@@ -735,6 +754,7 @@ impl FluffyRenderer {
         ink_hex: &str,
         eyes: &[SurfaceEye],
         scale: f64,
+        finish: FluffyFinish,
     ) -> (u32, f64, f64, f64) {
         let detail = fluffy_detail(scale);
         self.ensure_geometry(device, shape_key, shape, detail.cell);
@@ -820,7 +840,7 @@ impl FluffyRenderer {
                 eye_region0: eye_regions[0],
                 eye_region1: eye_regions[1],
                 eye_size,
-                pass_info: [0, if detail.fewer_reads { 1 } else { 0 }, 0, 0],
+                pass_info: [0, if detail.fewer_reads { 1 } else { 0 }, finish.uniform(), 0],
             };
             (pixels, geom.cx, geom.cy, geom.radius, base)
         };
@@ -830,6 +850,7 @@ impl FluffyRenderer {
         let mut uniform_bytes = vec![0u8; stride * UNIFORM_SLOTS];
         let sz = std::mem::size_of::<FluffyUniforms>();
         uniform_bytes[0..sz].copy_from_slice(bytemuck::bytes_of(&base_uniforms));
+        let pile = finish == FluffyFinish::Fluffy;
         for layer in 1..=detail.drawn_shells {
             let mut u_shell = base_uniforms;
             u_shell.extent_shell[3] = layer as f32 / detail.shells as f32;
@@ -876,8 +897,14 @@ impl FluffyRenderer {
             rp.set_vertex_buffer(0, surf.vertex_buf.slice(..));
             rp.set_index_buffer(surf.index_buf.slice(..), wgpu::IndexFormat::Uint32);
             rp.draw_indexed(body_range.start..(body_range.start + body_range.count), 0, 0..1);
+            // Matte is the bare body: no shells, no strands.
+            let (shell_layers, strand_instances) = if pile {
+                (detail.drawn_shells, strand_instances)
+            } else {
+                (0, 0)
+            };
             // Shells
-            for layer in 1..=detail.drawn_shells {
+            for layer in 1..=shell_layers {
                 rp.set_bind_group(0, &self.bind_group, &[(layer as u32) * self.uniform_stride]);
                 rp.draw_indexed(surf.coarse.start..(surf.coarse.start + surf.coarse.count), 0, 0..1);
             }

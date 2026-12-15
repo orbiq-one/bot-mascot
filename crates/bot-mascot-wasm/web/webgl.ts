@@ -490,6 +490,7 @@ uniform vec3 u_ink;
 uniform float u_shell;
 uniform int u_pass;
 uniform int u_fewerReads;
+uniform int u_finish;
 uniform vec4 u_eyeRegion0;
 uniform vec4 u_eyeRegion1;
 uniform vec4 u_eyeSize;
@@ -515,6 +516,16 @@ const int SHELL = 1;
 const int STRAND = 2;
 const float FAR = 3.8;
 const float DYE_RAMP_RANGE = 2.4;
+const int FINISH_MATTE = 1;
+
+// Matte: the body with no pile, lit like clay. d is the distance to the nearer eye's contour.
+vec3 matteSurface(vec3 color, vec3 n, vec3 light, float d) {
+  float wrap = clamp((dot(n, light) + 0.8) / 1.8, 0.0, 1.0);
+  float sky = 0.5 - 0.5 * n.y;
+  vec3 lit = color * (0.66 + 0.40 * wrap * wrap + 0.05 * sky);
+  lit = mix(lit * lit, lit, 0.55 + 0.45 * wrap);
+  return lit * (1.0 - 0.22 * (1.0 - smoothstep(-0.1, 1.7, d)));
+}
 
 struct SocketRes { float d; vec2 uv; vec3 local; };
 
@@ -651,6 +662,8 @@ void main() {
     float brightness = clamp(value * diffuseLevel + (0.35 + 0.65 * value) * fiberLight, 0.0, 1.0);
     base = mix(base, (dye + scatter) * brightness * pileFill, ramp.a);
   }
+
+  if (u_finish == FINISH_MATTE) base = matteSurface(u_color, n, light, d);
 
   if (u_pass == BODY && d < 3.7) {
     vec2 curve = local.xy * 0.94;
@@ -1141,6 +1154,7 @@ export class SharedWebGLRenderer {
       u_strandWidth: uFluffy('u_strandWidth'),
       u_pass: uFluffy('u_pass'),
       u_fewerReads: uFluffy('u_fewerReads'),
+      u_finish: uFluffy('u_finish'),
       u_color: uFluffy('u_color'),
       u_ink: uFluffy('u_ink'),
       u_eyeRegion0: uFluffy('u_eyeRegion0'),
@@ -1390,6 +1404,7 @@ export class SharedWebGLRenderer {
     dyeRampFn: (hex: string) => Uint8Array,
     frame: MaterialFramePayload,
     scale: number,
+    finish: 'fluffy' | 'matte' = 'fluffy',
   ): { cx: number; cy: number; radius: number; pixels: number } {
     const gl = this.gl;
     const detail = fluffyDetail(scale);
@@ -1425,6 +1440,7 @@ export class SharedWebGLRenderer {
     gl.uniform3f(L.u_extent, geo.extent[0], geo.extent[1], geo.extent[2]);
     gl.uniform1f(L.u_strandWidth, ROOT_PASSES / detail.strandPasses);
     gl.uniform1i(L.u_fewerReads, detail.fewerReads ? 1 : 0);
+    gl.uniform1i(L.u_finish, finish === 'matte' ? 1 : 0);
     gl.uniform3f(L.u_color, frame.colorRgb[0], frame.colorRgb[1], frame.colorRgb[2]);
     gl.uniform3f(L.u_ink, frame.inkRgb[0], frame.inkRgb[1], frame.inkRgb[2]);
     gl.uniform4fv(L.u_eyeRegion0, r0);
@@ -1454,6 +1470,12 @@ export class SharedWebGLRenderer {
     const bodyStart = detail.fineSockets ? geo.fineStart : geo.coarseStart;
     const bodyCount = detail.fineSockets ? geo.fineCount : geo.coarseCount;
     gl.drawElements(gl.TRIANGLES, bodyCount, gl.UNSIGNED_INT, bodyStart * 4);
+
+    // Matte is the bare body: no shells, no strands.
+    if (finish === 'matte') {
+      gl.bindVertexArray(null);
+      return { cx: geo.cx, cy: geo.cy, radius: geo.radius, pixels };
+    }
 
     // 2. Shell passes
     gl.uniform1i(L.u_pass, 1);

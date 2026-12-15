@@ -22,11 +22,12 @@ export interface AvatarDefinition {
 }
 
 export interface MaterialToken {
-  readonly id: 'fluffy' | 'glass';
+  readonly id: 'fluffy' | 'glass' | 'matte';
 }
 
 export const fluffy: MaterialToken = Object.freeze({ id: 'fluffy' });
 export const glass: MaterialToken = Object.freeze({ id: 'glass' });
+export const matte: MaterialToken = Object.freeze({ id: 'matte' });
 export type AvatarMaterial = 'flat' | MaterialToken;
 
 export interface AvatarOptions {
@@ -127,7 +128,7 @@ function getWebGLRenderer(): SharedWebGLRenderer | null {
   return sharedWebGL;
 }
 
-function materialNameOf(m: AvatarMaterial | undefined): 'flat' | 'fluffy' | 'glass' {
+function materialNameOf(m: AvatarMaterial | undefined): 'flat' | 'fluffy' | 'glass' | 'matte' {
   if (!m || m === 'flat') return 'flat';
   return m.id;
 }
@@ -265,8 +266,8 @@ export function mountAvatar(
         ) as MaterialFramePayload;
         const scale = pixels / 100;
         const coat =
-          mat === 'fluffy'
-            ? glr.renderFluffy(handle, wasm.dyeRampRgba, frame, scale)
+          mat === 'fluffy' || mat === 'matte'
+            ? glr.renderFluffy(handle, wasm.dyeRampRgba, frame, scale, mat)
             : glr.renderGlass(handle, frame, scale);
         compositeMaterialToCanvas(glr, canvas, frame, coat, pixels);
       } else {

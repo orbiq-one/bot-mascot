@@ -11,7 +11,7 @@ struct Uniforms {
     eye_region0: vec4<f32>,
     eye_region1: vec4<f32>,
     eye_size: vec4<f32>,        // xy = eye0 size, zw = eye1 size
-    pass_info: vec4<u32>,       // x = pass (0 body, 1 shell, 2 strand), y = fewerReads (0/1)
+    pass_info: vec4<u32>,       // x = pass (0 body, 1 shell, 2 strand), y = fewerReads (0/1), z = finish (0 fluffy, 1 matte)
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -27,6 +27,19 @@ const SHELL: u32 = 1u;
 const STRAND: u32 = 2u;
 const FAR: f32 = 3.8;
 const DYE_RAMP_RANGE: f32 = 2.4;
+const FINISH_MATTE: u32 = 1u;
+
+// Matte: the body with no pile, lit like clay. `d` is the distance to the nearer eye's contour.
+fn matte_surface(color: vec3<f32>, n: vec3<f32>, light: vec3<f32>, d: f32) -> vec3<f32> {
+    // Light wraps far round the body, and nothing shines.
+    let wrap = clamp((dot(n, light) + 0.8) / 1.8, 0.0, 1.0);
+    let sky = 0.5 - 0.5 * n.y;
+    var lit = color * (0.66 + 0.40 * wrap * wrap + 0.05 * sky);
+    // Shadows keep their hue: darker, not greyer.
+    lit = mix(lit * lit, lit, 0.55 + 0.45 * wrap);
+    // The socket around each eye sits a little deeper.
+    return lit * (1.0 - 0.22 * (1.0 - smoothstep(-0.1, 1.7, d)));
+}
 
 struct SocketResult {
     d: f32,
@@ -232,6 +245,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let shell = u.extent_shell.w;
     let pass_kind = u.pass_info.x;
     let fewer_reads = u.pass_info.y;
+    let finish = u.pass_info.z;
 
     let n = normalize(in.n);
     let vn = normalize(in.v);
@@ -323,6 +337,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let scatter = (1.0 - dye) * (0.09 + 0.91 * (dye - weakest)) * clamp(1.85 * fiber_light, 0.0, 1.0);
         let brightness = clamp(value * diffuse_level + (0.35 + 0.65 * value) * fiber_light, 0.0, 1.0);
         base = mix(base, (dye + scatter) * brightness * pile_fill, ramp.a);
+    }
+
+    if (finish == FINISH_MATTE) {
+        base = matte_surface(color, n, light, d);
     }
 
     if (pass_kind == BODY && d < 3.7) {

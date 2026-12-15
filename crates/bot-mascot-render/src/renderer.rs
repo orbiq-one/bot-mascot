@@ -1,5 +1,5 @@
 use crate::flat::{hex_to_sk_color, matrix_to_skia, paint_eye_on_pixmap, paint_ribbon_on_pixmap, svg_path_to_skia};
-use crate::fluffy::{FluffyRenderer, RenderedMaterial};
+use crate::fluffy::{FluffyFinish, FluffyRenderer, RenderedMaterial};
 use crate::glass::GlassRenderer;
 use crate::shape::{Capsule, MaterialShape};
 use crate::{Material, RenderedAvatar};
@@ -20,6 +20,15 @@ struct GpuState {
     queue: wgpu::Queue,
     fluffy: Option<FluffyRenderer>,
     glass: Option<GlassRenderer>,
+}
+
+/// The fluffy-renderer finish that draws `material` (matte is fluffy without the pile).
+fn fluffy_finish(material: Material) -> FluffyFinish {
+    if material == Material::Matte {
+        FluffyFinish::Matte
+    } else {
+        FluffyFinish::Fluffy
+    }
 }
 
 /// Unified avatar renderer supporting `Flat`, `Fluffy`, and `Glass` materials.
@@ -181,7 +190,7 @@ impl AvatarRenderer {
         let gpu = self.gpu.as_mut()?;
         match material {
             Material::Flat => None,
-            Material::Fluffy => {
+            Material::Fluffy | Material::Matte => {
                 let r = gpu
                     .fluffy
                     .get_or_insert_with(|| FluffyRenderer::new(&gpu.device, &gpu.queue));
@@ -195,6 +204,7 @@ impl AvatarRenderer {
                     ink,
                     eyes,
                     scale,
+                    fluffy_finish(material),
                 ))
             }
             Material::Glass => {
@@ -326,7 +336,7 @@ impl AvatarRenderer {
         let gpu = self.gpu.as_mut()?;
         match material {
             Material::Flat => None,
-            Material::Fluffy => {
+            Material::Fluffy | Material::Matte => {
                 let r = gpu
                     .fluffy
                     .get_or_insert_with(|| FluffyRenderer::new(&gpu.device, &gpu.queue));
@@ -341,6 +351,7 @@ impl AvatarRenderer {
                         ink,
                         eyes,
                         scale,
+                        fluffy_finish(material),
                     )
                     .await,
                 )

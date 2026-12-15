@@ -52,6 +52,7 @@ fn render_flat_fluffy_glass_headless() {
     for (name, def, opts, mat) in [
         ("mug_flat", &mug, RenderOptions::default(), Material::Flat),
         ("mug_fluffy", &mug, RenderOptions::default(), Material::Fluffy),
+        ("mug_matte", &mug, RenderOptions::default(), Material::Matte),
         (
             "mug_glass",
             &mug,

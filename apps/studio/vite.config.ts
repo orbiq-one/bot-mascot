@@ -20,6 +20,7 @@ export default defineConfig({
     alias: {
       'open-bot-avatar/materials/fluffy': obaWasm,
       'open-bot-avatar/materials/glass': obaWasm,
+      'open-bot-avatar/materials/matte': obaWasm,
       'open-bot-avatar/dom': obaWasm,
       'open-bot-avatar': obaWasm,
     },
