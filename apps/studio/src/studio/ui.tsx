@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-export type IconName = "copy" | "check" | "download" | "upload" | "spark" | "arrow" | "trash" | "eye" | "rotate" | "plus" | "gear" | "chevron";
+export type IconName = "copy" | "check" | "download" | "upload" | "spark" | "arrow" | "trash" | "eye" | "rotate" | "plus" | "gear" | "chevron" | "close";
 
 export function Icon({ name }: { name: IconName }) {
   const paths: Record<typeof name, ReactNode> = {
@@ -17,6 +17,7 @@ export function Icon({ name }: { name: IconName }) {
     arrow: <path d="M5 12h14m0 0-5-5m5 5-5 5" />,
     rotate: <path d="M5 12a7 7 0 1 0 2.05-4.95M5 4.5v3.5h3.5" />,
     plus: <path d="M12 5v14M5 12h14" />,
+    close: <path d="M6 6 18 18M18 6 6 18" />,
     chevron: <path d="m7 10 5 5 5-5" />,
     gear: (
       <>

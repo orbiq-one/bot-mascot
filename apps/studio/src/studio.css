@@ -176,16 +176,36 @@
       border-radius: 24px;
     }
 
-    .tabs {
+    .picker-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 10px;
+      padding: 10px 10px 10px 16px;
       border-bottom: 1px solid var(--line);
     }
 
-    .tablist {
+    .picker-heading {
       display: flex;
+      align-items: baseline;
+      gap: 7px;
+    }
+
+    .picker-title {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--text);
+      letter-spacing: -0.01em;
+    }
+
+    .picker-count {
+      font-size: 12.5px;
+      color: var(--faint);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .picker-tools {
+      display: flex;
+      align-items: center;
       gap: 2px;
     }
 
@@ -194,10 +214,15 @@
       border-radius: 999px;
       color: var(--muted);
       font-size: 15px;
+      transition: background-color 120ms ease, color 120ms ease, transform 120ms ease;
     }
 
     .tab:hover {
       color: var(--text);
+    }
+
+    .tab:active:not(:disabled) {
+      transform: scale(0.96);
     }
 
     .tab.is-on {
@@ -561,7 +586,68 @@
       color: var(--err);
     }
 
-    /* Generate / Import */
+    /* Import modal */
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: grid;
+      place-items: center;
+      padding: 16px;
+      background: rgba(0, 0, 0, 0.62);
+      backdrop-filter: blur(6px);
+      animation: studio-backdrop-in 150ms ease-out;
+    }
+
+    .modal-card {
+      width: min(100%, 460px);
+      max-height: calc(100dvh - 32px);
+      overflow: auto;
+      padding: 18px 20px 20px;
+      border-radius: 24px;
+      background: var(--card);
+      box-shadow:
+        0 24px 64px rgba(0, 0, 0, 0.55),
+        0 0 0 1px var(--line-strong);
+      animation: studio-modal-in 180ms cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+
+    .modal-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      color: var(--text);
+      text-wrap: balance;
+    }
+
+    .modal-close {
+      width: 34px;
+      height: 34px;
+      display: grid;
+      place-items: center;
+      border-radius: 999px;
+      color: var(--muted);
+      transition: background-color 120ms ease, color 120ms ease, transform 120ms ease;
+    }
+
+    .modal-close:hover {
+      color: var(--text);
+      background: var(--raised);
+    }
+
+    .modal-close:active {
+      transform: scale(0.96);
+    }
 
     .form {
       display: flex;
@@ -573,6 +659,7 @@
       margin: 0 0 4px;
       font-size: 14px;
       color: var(--muted);
+      text-wrap: pretty;
     }
 
     /*
@@ -585,8 +672,9 @@
       --lines-max: 10;
       display: block;
       width: 100%;
+      box-sizing: border-box;
       padding: var(--pad-y) 14px;
-      border-radius: 14px;
+      border-radius: 12px;
       border: 1px solid var(--line);
       background: #171717;
       outline: none;
@@ -594,25 +682,16 @@
       field-sizing: content;
       min-height: calc(var(--lines-min) * 1lh + 2 * var(--pad-y) + 2px);
       max-height: calc(var(--lines-max) * 1lh + 2 * var(--pad-y) + 2px);
+      transition: border-color 120ms ease;
     }
 
     .input::placeholder {
       color: var(--faint);
     }
 
-    /* A description is usually one short sentence. */
-    .prompt {
-      --pad-y: 14px;
-      --lines-max: 8;
-      padding: var(--pad-y) 16px;
-      font-size: 16px;
-      line-height: 1.45;
-      resize: none;
-    }
-
     /* Pasted JSON: one long line or a pretty-printed object. */
     .json-input {
-      --lines-min: 5;
+      --lines-min: 6;
       --lines-max: 12;
     }
 
@@ -634,7 +713,7 @@
     pre.code {
       margin: 10px 0 0;
       padding: 12px 14px;
-      border-radius: 14px;
+      border-radius: 12px;
       background: #171717;
       color: var(--muted);
       white-space: pre-wrap;
@@ -660,10 +739,15 @@
       font-size: 14px;
       color: var(--text);
       background: var(--raised);
+      transition: background-color 120ms ease, color 120ms ease, transform 120ms ease;
     }
 
     .btn:hover:not(:disabled) {
       background: #333;
+    }
+
+    .btn:active:not(:disabled) {
+      transform: scale(0.96);
     }
 
     .btn-primary {
@@ -673,148 +757,6 @@
 
     .btn-primary:hover:not(:disabled) {
       background: #fff;
-    }
-
-    .btn-block {
-      justify-content: center;
-      width: 100%;
-      height: 44px;
-      border-radius: 14px;
-      font-size: 15px;
-    }
-
-    /* A prompt button: the main action, and ▾ to pick where the prompt goes (agents.ts). */
-    /* Copy, beside a split "Open in <app>" button whose ▾ picks the app. */
-    .prompt-actions {
-      display: flex;
-      gap: 8px;
-      container-type: inline-size;
-    }
-
-    /* Narrow panels drop words before cutting labels: "T3 Code", then "Copy". */
-    @container (max-width: 400px) {
-      .prompt-actions-block .label-open-extra {
-        display: none;
-      }
-    }
-
-    @container (max-width: 360px) {
-      .prompt-actions-small .label-open-extra {
-        display: none;
-      }
-    }
-
-    @container (max-width: 330px) {
-      .label-copy-extra {
-        display: none;
-      }
-    }
-
-    @container (max-width: 300px) {
-      .prompt-actions-block .split-main .icon {
-        display: none;
-      }
-    }
-
-    /* Tiny: Copy is just its icon (it keeps its accessible name), and Open drops its arrow. */
-    @container (max-width: 240px) {
-      .prompt-copy .btn-label,
-      .split-main .icon {
-        display: none;
-      }
-
-      .prompt-copy {
-        padding: 0 11px;
-      }
-    }
-
-    /* Copy takes its label's width; "Open in <app>" the rest, shortening with an ellipsis if it must. */
-    .prompt-copy {
-      flex: none;
-    }
-
-    .prompt-actions .split {
-      flex: 1;
-      min-width: 0;
-    }
-
-    .prompt-actions .btn {
-      justify-content: center;
-    }
-
-    .btn-label {
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .split {
-      position: relative;
-      display: flex;
-    }
-
-    .split-main {
-      flex: 1;
-      min-width: 0;
-      border-top-right-radius: 0;
-      border-bottom-right-radius: 0;
-    }
-
-    .split-more {
-      flex: none;
-      padding: 0 12px;
-      border-top-left-radius: 0;
-      border-bottom-left-radius: 0;
-      box-shadow: inset 1px 0 0 rgba(0, 0, 0, 0.18);
-    }
-
-    .prompt-actions-block .btn {
-      height: 44px;
-      padding: 0 14px;
-      font-size: 15px;
-      border-radius: 14px;
-    }
-
-    .prompt-actions-block .split-main {
-      border-radius: 14px 0 0 14px;
-    }
-
-    .prompt-actions-block .split-more {
-      padding: 0 12px;
-      border-radius: 0 14px 14px 0;
-    }
-
-    .prompt-actions-small {
-      gap: 6px;
-    }
-
-    .prompt-actions-small .btn {
-      height: 32px;
-      padding: 0 12px;
-      font-size: 13px;
-    }
-
-    .prompt-actions-small .split-main {
-      padding-right: 10px;
-    }
-
-    .prompt-actions-small .split-more {
-      padding: 0 9px;
-    }
-
-    .popover-label {
-      padding: 6px 10px 4px;
-      color: var(--faint);
-      font-size: 12px;
-    }
-
-    .popover-note {
-      max-width: 210px;
-      padding: 6px 10px 4px;
-      color: var(--faint);
-      font-size: 12px;
-      line-height: 1.35;
     }
 
     .menu-radio {
@@ -1252,8 +1194,8 @@
         border-radius: 20px;
       }
 
-      .tabs {
-        padding: 5px;
+      .picker-head {
+        padding: 5px 5px 5px 12px;
       }
 
       .tab {
@@ -1345,8 +1287,8 @@
           padding: 8px 10px 10px 12px;
         }
 
-        .tabs {
-          padding: 4px;
+        .picker-head {
+          padding: 4px 4px 4px 10px;
         }
 
         .tab {
@@ -1419,8 +1361,8 @@
           border-radius: 24px;
         }
 
-        .tabs {
-          padding: 8px;
+        .picker-head {
+          padding: 8px 8px 8px 16px;
         }
 
         .tab {
@@ -1591,6 +1533,7 @@
     @media (prefers-reduced-motion: reduce) {
       * {
         transition: none !important;
+        animation: none !important;
       }
     }
 
@@ -1602,6 +1545,26 @@
       clip-path: inset(50%);
       white-space: nowrap;
     }
+  }
+}
+
+@keyframes studio-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes studio-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
 }
 
