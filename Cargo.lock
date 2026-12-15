@@ -89,6 +89,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bot-mascot-ffi"
+version = "0.1.0"
+dependencies = [
+ "bot-mascot-core",
+ "bot-mascot-render",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bot-mascot-render"
 version = "0.1.0"
 dependencies = [
