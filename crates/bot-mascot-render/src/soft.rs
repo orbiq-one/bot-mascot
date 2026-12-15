@@ -247,6 +247,9 @@ fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
 /// `light_angle` follows the source shader (270 = key from the top in screen space).
 /// Returns `None` for an unparsable colour or path.
 pub fn soft_sprite(d: &str, color: &str, material: &SoftMaterial, size: usize, light_angle: f64) -> Option<SoftSprite> {
+    if size == 0 {
+        return None;
+    }
     let rgb = parse_hex(color)?;
     let polys = flatten_path(&parse_path(d, false).ok()?);
     let field = build_field(&polys, size);
@@ -343,5 +346,6 @@ mod tests {
     fn invalid_colour_or_path_yields_none() {
         assert!(soft_sprite(DISC, "red", &SoftMaterial::default(), 32, 270.0).is_none());
         assert!(soft_sprite("not a path", "#fff", &SoftMaterial::default(), 32, 270.0).is_none());
+        assert!(soft_sprite(DISC, "#fff", &SoftMaterial::default(), 0, 270.0).is_none());
     }
 }

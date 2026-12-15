@@ -54,6 +54,10 @@ export class WasmAvatar {
      */
     bakeGlassSdf(hi_res: boolean): GlassSdfData;
     /**
+     * Bake the 3D metal SDF (same layout as [`Self::bake_glass_sdf`], metal fillet/dome tuning).
+     */
+    bakeMetalSdf(hi_res: boolean): GlassSdfData;
+    /**
      * Build the 3D fluffy mesh (vertices, indices, roots, bounds) in Rust/WASM for WebGL2 upload.
      */
     buildFluffyMesh(cell: number): FluffyMeshData;
@@ -105,6 +109,11 @@ export function examplesJson(): string;
 
 export function getExampleJson(id: string): string | undefined;
 
+/**
+ * Built-in material names as a JSON array, in display order.
+ */
+export function materialIdsJson(): string;
+
 export function pointerGaze(px: number, py: number, left: number, top: number, width: number, height: number, origin_x: number, origin_y: number): Float64Array;
 
 export function renderAvatarScene(definition_json: string, depth?: number | null): string;
@@ -153,6 +162,7 @@ export interface InitOutput {
     readonly glasssdfdata_nz: (a: number) => number;
     readonly glasssdfdata_radius: (a: number) => number;
     readonly glasssdfdata_voxelStep: (a: number) => [number, number];
+    readonly materialIdsJson: () => [number, number];
     readonly pointerGaze: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly renderAvatarScene: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly renderAvatarSvg: (a: number, b: number, c: number, d: number) => [number, number, number, number];
@@ -160,6 +170,7 @@ export interface InitOutput {
     readonly validateAvatarJson: (a: number, b: number) => [number, number];
     readonly wasmMemoryBytes: () => number;
     readonly wasmavatar_bakeGlassSdf: (a: number, b: number) => number;
+    readonly wasmavatar_bakeMetalSdf: (a: number, b: number) => number;
     readonly wasmavatar_buildFluffyMesh: (a: number, b: number) => number;
     readonly wasmavatar_new: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly wasmavatar_renderSvg: (a: number, b: number) => [number, number];

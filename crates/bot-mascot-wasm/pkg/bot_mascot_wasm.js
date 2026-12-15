@@ -252,6 +252,15 @@ export class WasmAvatar {
         return GlassSdfData.__wrap(ret);
     }
     /**
+     * Bake the 3D metal SDF (same layout as [`Self::bake_glass_sdf`], metal fillet/dome tuning).
+     * @param {boolean} hi_res
+     * @returns {GlassSdfData}
+     */
+    bakeMetalSdf(hi_res) {
+        const ret = wasm.wasmavatar_bakeMetalSdf(this.__wbg_ptr, hi_res);
+        return GlassSdfData.__wrap(ret);
+    }
+    /**
      * Build the 3D fluffy mesh (vertices, indices, roots, bounds) in Rust/WASM for WebGL2 upload.
      * @param {number} cell
      * @returns {FluffyMeshData}
@@ -567,6 +576,23 @@ export function getExampleJson(id) {
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
     }
     return v2;
+}
+
+/**
+ * Built-in material names as a JSON array, in display order.
+ * @returns {string}
+ */
+export function materialIdsJson() {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        const ret = wasm.materialIdsJson();
+        deferred1_0 = ret[0];
+        deferred1_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
 }
 
 /**

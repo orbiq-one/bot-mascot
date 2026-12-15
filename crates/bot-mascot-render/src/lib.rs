@@ -7,7 +7,6 @@ pub mod flat;
 pub mod fluffy;
 pub mod glass;
 pub mod shape;
-#[cfg(feature = "skia")]
 pub mod soft;
 #[cfg(feature = "skia")]
 pub mod socket;

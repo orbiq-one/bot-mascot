@@ -1,5 +1,5 @@
 /**
- * Thin WebGL2 renderer for `fluffy` and `glass` materials backed by Rust/WASM
+ * Thin WebGL2 renderer for `fluffy`, `glass`, `matte` and `metal` materials backed by Rust/WASM
  * geometry, 3D mesh, OKLCH dye ramp, and 3D R16F SDF baking.
  *
  * Uses a single shared offscreen WebGL2 context across all avatars on the page.
@@ -93,6 +93,7 @@ export interface MaterialFramePayload {
 export interface WasmMaterialSource {
     buildFluffyMesh(cell: number): FluffyMeshDataHandle;
     bakeGlassSdf(hiRes: boolean): GlassSdfDataHandle;
+    bakeMetalSdf(hiRes: boolean): GlassSdfDataHandle;
 }
 export declare class SharedWebGLRenderer {
     readonly canvas: HTMLCanvasElement;
@@ -100,6 +101,8 @@ export declare class SharedWebGLRenderer {
     private fluffyProg;
     private glassProg;
     private glassVao;
+    private metalProg;
+    private metalLocs;
     private pileTex;
     private brushedTex;
     private eyeTex;
@@ -108,6 +111,7 @@ export declare class SharedWebGLRenderer {
     private glassLocs;
     private fluffyCache;
     private glassCache;
+    private metalCache;
     private socketCache;
     private uploadedContours;
     private uploadedDye;
@@ -116,13 +120,19 @@ export declare class SharedWebGLRenderer {
     private uploadEyes;
     private ensureFluffyGeo;
     private ensureGlassGeo;
-    renderFluffy(source: WasmMaterialSource, dyeRampFn: (hex: string) => Uint8Array, frame: MaterialFramePayload, scale: number): {
+    renderFluffy(source: WasmMaterialSource, dyeRampFn: (hex: string) => Uint8Array, frame: MaterialFramePayload, scale: number, finish?: 'fluffy' | 'matte'): {
         cx: number;
         cy: number;
         radius: number;
         pixels: number;
     };
     renderGlass(source: WasmMaterialSource, frame: MaterialFramePayload, scale: number): {
+        cx: number;
+        cy: number;
+        radius: number;
+        pixels: number;
+    };
+    renderMetal(source: WasmMaterialSource, frame: MaterialFramePayload, scale: number): {
         cx: number;
         cy: number;
         radius: number;

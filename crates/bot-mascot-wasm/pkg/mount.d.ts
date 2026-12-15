@@ -20,10 +20,12 @@ export interface AvatarDefinition {
     };
 }
 export interface MaterialToken {
-    readonly id: 'fluffy' | 'glass';
+    readonly id: 'fluffy' | 'glass' | 'matte' | 'metal';
 }
 export declare const fluffy: MaterialToken;
 export declare const glass: MaterialToken;
+export declare const matte: MaterialToken;
+export declare const metal: MaterialToken;
 export type AvatarMaterial = 'flat' | MaterialToken;
 export interface AvatarOptions {
     definition: AvatarDefinition;
@@ -65,6 +67,7 @@ export interface WasmAvatarHandle {
     stepAndPaintFlat(renderer: unknown, canvas: HTMLCanvasElement, nowMs: number, timeS: number, hasTarget: boolean, targetX: number, targetY: number, hold: boolean, pixels: number): void;
     buildFluffyMesh(cell: number): FluffyMeshDataHandle;
     bakeGlassSdf(hiRes: boolean): GlassSdfDataHandle;
+    bakeMetalSdf(hiRes: boolean): GlassSdfDataHandle;
     stepMaterialFrameJson(nowMs: number, timeS: number, hasTarget: boolean, targetX: number, targetY: number, hold: boolean, pixels: number): string;
     stepAndPaintGpu(renderer: unknown, canvas: HTMLCanvasElement, nowMs: number, timeS: number, hasTarget: boolean, targetX: number, targetY: number, hold: boolean, pixels: number): void | Promise<void>;
     free(): void;
