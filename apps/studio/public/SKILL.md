@@ -1,0 +1,1 @@
+../../../skills/bot-mascot/SKILL.md

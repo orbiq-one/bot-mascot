@@ -1,0 +1,91 @@
+# Bot Mascot Studio
+
+> Clean-room Rust and WebAssembly avatar engine and interactive studio (port of Open Bot Avatar). Turns a single 2D SVG silhouette into an animated, stateful bot mascot with flat, fluffy, glass, matte, and brushed-metal materials.
+
+Live studio: https://orbiq-one.github.io/bot-mascot/
+Source repository: https://github.com/orbiq-one/bot-mascot
+
+## Designing a new avatar
+
+An avatar definition is a single JSON object with geometry only (no colors, styles, or animation):
+
+```json
+{"version":1,"id":"slug","name":"Name","body":{"path":"M... Z"},"eyes":{"x":50,"y":46,"spacing":15,"scale":1}}
+```
+
+Key validation rules:
+- Fixed `0 0 100 100` viewBox (keep geometry inside `8..92`; rejected outside `6..94`).
+- `body.path` uses only `M L H V C S Q T A Z`, nonzero fill rule, clockwise outlines, counter-clockwise holes. Max 16 subpaths, 400 segments, 6000 chars.
+- `eyes`: `x`, `y` is pair center; `scale` in `0.6..1.8`; `spacing >= 7 * scale`; both eyes + 1.2 margin must sit on solid fill.
+- `version` is `1`; `id` is a lowercase slug (`a-z`, `0-9`, inner `-`, 1–40 chars); `name` is <= 40 printable chars.
+
+Read the full geometry and proportion guide before generating custom avatars:
+- [Avatar geometry design prompt](https://orbiq-one.github.io/bot-mascot/prompt.md): Complete design rules, winding, eye clearance, and proportion guidelines.
+
+## Opening an avatar in the studio via URL
+
+You can link directly to any built-in or custom avatar in the studio using query parameters:
+
+- `?avatar=<id>` — open a starter or gallery avatar by id (e.g. `mug`, `controller`, `barbell`, `sprout`).
+- `&def=<base64url-or-json>` — load and validate a custom avatar definition JSON directly (base64url without padding, or URL-encoded JSON).
+- `&material=<name>` — `flat`, `fluffy` (default), `glass`, `matte`, or `metal`.
+- `&color=<hex-or-swatch>` — 3/6-digit hex (with or without `#`) or swatch name (`white`, `brown`, `red`, `orange`, `amber`, `green`, `teal`, `blue`, `purple`, `pink`, `gray`).
+- `&state=<name>` — `idle` (default), `thinking`, `working`, `waiting`, `blocked`, or `done`.
+- `&mood=<name>` — `neutral` (default) or `happy`.
+
+Example:
+`https://orbiq-one.github.io/bot-mascot/?avatar=mug&material=metal&color=blue&state=working&mood=happy`
+
+Users can also import a JSON definition in the studio via the `+` button in the `Bots` panel (paste JSON or drop a `.json` file).
+
+## Programmatic usage
+
+### TypeScript / Web (Bun)
+
+```sh
+bun add github:orbiq-one/bot-mascot
+```
+
+```ts
+import initWasm, * as wasm from '@orbiq-one/bot-mascot';
+import { mountAvatar, fluffy, glass, matte, metal } from '@orbiq-one/bot-mascot/mount';
+
+await initWasm();
+const examples = JSON.parse(wasm.examplesJson());
+const avatar = mountAvatar(wasm, hostElement, {
+  definition: examples[0],
+  material: metal, // 'flat' | fluffy | glass | matte | metal
+  color: '#1f7cf2',
+  state: 'working',
+  mood: 'happy',
+  followPointer: true,
+});
+```
+
+Useful WASM exports: `examplesJson()`, `getExampleJson(id)`, `validateAvatarJson(json)`, `materialIdsJson()`, `renderAvatarSvg(defJson, optsJson)`.
+
+### Rust
+
+```toml
+[dependencies]
+bot-mascot-core = { git = "https://github.com/orbiq-one/bot-mascot.git" }
+bot-mascot-render = { git = "https://github.com/orbiq-one/bot-mascot.git" }
+```
+
+Native `Material` variants: `Flat`, `Fluffy`, `Glass`, `Matte`, `Metal`, `Soft` (`Material::ALL`, `Material::names()`).
+
+## Agent skill
+
+Install the `bot-mascot` skill into any compatible coding agent:
+
+```sh
+npx skills add orbiq-one/bot-mascot
+```
+
+Or fetch it directly: https://orbiq-one.github.io/bot-mascot/SKILL.md
+
+## Docs
+
+- [Agent skill (`SKILL.md`)](https://orbiq-one.github.io/bot-mascot/SKILL.md): Concise instructions for designing avatars, building Studio links, and integrating the TypeScript/Rust SDKs.
+- [Avatar geometry design prompt](https://orbiq-one.github.io/bot-mascot/prompt.md): Full specification for generating valid avatar JSON definitions.
+- [README](https://github.com/orbiq-one/bot-mascot/blob/main/README.md): Repository layout, Rust and TypeScript/WASM usage, and build instructions.

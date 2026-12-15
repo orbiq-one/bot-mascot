@@ -1,23 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { DEFAULT_COLOR, examples, validateAvatar, type AvatarDefinition } from "open-bot-avatar";
 import { GALLERY, findGallery } from "./gallery";
 import { Actions } from "./studio/Actions";
 import { BotPanel, type LibraryEntry } from "./studio/BotPanel";
-import { CreatePanel } from "./studio/CreatePanel";
 import { usePrefersReducedMotion, useStoredState } from "./studio/hooks";
-import { ImportPanel } from "./studio/ImportPanel";
+import { ImportModal } from "./studio/ImportModal";
 import { PALETTE, colorOf, defaultColor, withColor, type LookState } from "./studio/look";
 import { readShare } from "./studio/share";
 import { Settings } from "./studio/Settings";
 import { Stage, type ViewAngle } from "./studio/Stage";
-
-type Tab = "bot" | "generate" | "import";
-
-const TABS: { id: Tab; label: string }[] = [
-  { id: "bot", label: "Bot" },
-  { id: "generate", label: "Generate" },
-  { id: "import", label: "Import" },
-];
+import { Icon } from "./studio/ui";
 
 /** Stored avatars are re-validated on load; anything that no longer passes is dropped. */
 function reviveLibrary(raw: unknown): AvatarDefinition[] | undefined {
@@ -61,15 +53,14 @@ const OPENING = LIBRARY[Math.floor(Math.random() * LIBRARY.length)]?.key ?? "";
 const FRONT: ViewAngle = { yaw: 0, pitch: 0 };
 
 /**
- * The avatar studio: a live avatar over a card with its picker, the design prompt to copy into a
- * chat model, and the import for what the model returns.
+ * The avatar studio: a live avatar stage beside the bot library and color palette, with a
+ * lightweight modal for importing custom JSON definitions.
  */
 export function Studio({ look, setLook }: { look: LookState; setLook: Dispatch<SetStateAction<LookState>> }) {
   const [yoursDefs, setYoursDefs] = useStoredState<AvatarDefinition[]>("open-bot-avatar:yours", [], reviveLibrary);
   const [selectedKey, setSelectedKey] = useState<string>(OPENING);
-  const [tab, setTab] = useState<Tab>("bot");
+  const [importOpen, setImportOpen] = useState(false);
   const [view, setView] = useState<ViewAngle>(FRONT);
-  const tabRefs = useRef<Record<Tab, HTMLButtonElement | null>>({ bot: null, generate: null, import: null });
 
   const systemReduced = usePrefersReducedMotion();
   const reduced = look.motionPreference === "system" ? systemReduced : look.motionPreference === "reduced";
@@ -149,21 +140,6 @@ export function Studio({ look, setLook }: { look: LookState; setLook: Dispatch<S
     [selectedKey, setSelectedKey, setYoursDefs],
   );
 
-  const focusTab = (next: Tab) => {
-    setTab(next);
-    tabRefs.current[next]?.focus();
-  };
-
-  const onTabKey = (event: KeyboardEvent, index: number) => {
-    const keys: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 };
-    if (event.key === "Home") return focusTab(TABS[0].id);
-    if (event.key === "End") return focusTab(TABS[TABS.length - 1].id);
-    const step = keys[event.key];
-    if (!step) return;
-    event.preventDefault();
-    focusTab(TABS[(index + step + TABS.length) % TABS.length].id);
-  };
-
   if (!selected) {
     return (
       <main className="empty">
@@ -193,57 +169,39 @@ export function Studio({ look, setLook }: { look: LookState; setLook: Dispatch<S
           <Actions entry={selected} color={color} material={look.material} state={look.state} mood={look.mood} onRemove={removeEntry} />
         </Stage>
 
-        <section className="picker" aria-label="Avatar editor">
-          <div className="tabs">
-            <div role="tablist" aria-label="Editor sections" className="tablist">
-              {TABS.map((t, index) => (
-                <button
-                  key={t.id}
-                  ref={(el) => {
-                    tabRefs.current[t.id] = el;
-                  }}
-                  type="button"
-                  role="tab"
-                  id={`tab-${t.id}`}
-                  aria-selected={tab === t.id}
-                  aria-controls={`tabpanel-${t.id}`}
-                  tabIndex={tab === t.id ? 0 : -1}
-                  className={tab === t.id ? "tab is-on" : "tab"}
-                  onClick={() => setTab(t.id)}
-                  onKeyDown={(e) => onTabKey(e, index)}
-                >
-                  {t.label}
-                </button>
-              ))}
+        <section className="picker" aria-label="Avatar library">
+          <div className="picker-head">
+            <div className="picker-heading">
+              <span className="picker-title">Bots</span>
+              <span className="picker-count">{entries.length}</span>
             </div>
-            <Settings look={look} systemReduced={systemReduced} onLook={patchLook} />
+            <div className="picker-tools">
+              <button
+                type="button"
+                className="tab tab-icon"
+                aria-label="Import avatar JSON"
+                data-tip="Import JSON"
+                onClick={() => setImportOpen(true)}
+              >
+                <Icon name="plus" />
+              </button>
+              <Settings look={look} systemReduced={systemReduced} onLook={patchLook} />
+            </div>
           </div>
-          {TABS.map((t) => (
-            <div
-              key={t.id}
-              className={`tabpanel tabpanel-${t.id}`}
-              role="tabpanel"
-              id={`tabpanel-${t.id}`}
-              aria-labelledby={`tab-${t.id}`}
-              hidden={tab !== t.id}
-            >
-              {t.id === "bot" ? (
-                <BotPanel
-                  entries={entries}
-                  selected={selected}
-                  look={look}
-                  color={color}
-                  onSelect={setSelectedKey}
-                  onColor={pickColor}
-                  onNew={() => focusTab("generate")}
-                />
-              ) : null}
-              {t.id === "generate" ? <CreatePanel onSent={() => focusTab("import")} /> : null}
-              {t.id === "import" ? <ImportPanel onImport={importDefinitions} /> : null}
-            </div>
-          ))}
+          <div className="tabpanel tabpanel-bot">
+            <BotPanel
+              entries={entries}
+              selected={selected}
+              look={look}
+              color={color}
+              onSelect={setSelectedKey}
+              onColor={pickColor}
+              onNew={() => setImportOpen(true)}
+            />
+          </div>
         </section>
       </main>
+      <ImportModal open={importOpen} onClose={() => setImportOpen(false)} onImport={importDefinitions} />
     </div>
   );
 }
