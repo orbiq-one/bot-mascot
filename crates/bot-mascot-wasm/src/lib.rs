@@ -80,6 +80,12 @@ fn parse_opts(options_json: Option<String>) -> Result<RenderOptions, JsValue> {
     }
 }
 
+/// Built-in material names as a JSON array, in display order.
+#[wasm_bindgen(js_name = materialIdsJson)]
+pub fn material_ids_json() -> String {
+    serde_json::to_string(&Material::names().collect::<Vec<_>>()).unwrap_or_else(|_| "[]".into())
+}
+
 #[wasm_bindgen(js_name = validateAvatarJson)]
 pub fn validate_avatar_json(json: &str) -> String {
     let val: serde_json::Value = match serde_json::from_str(json) {

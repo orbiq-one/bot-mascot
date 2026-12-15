@@ -24,6 +24,15 @@ pub enum Material {
 }
 
 impl Material {
+    /// Every built-in material, in display order. Use this (or [`Material::names`]) instead of
+    /// copying the list into validators and pickers.
+    pub const ALL: [Material; 3] = [Material::Flat, Material::Fluffy, Material::Glass];
+
+    /// Serializable names of every built-in material, in the order of [`Material::ALL`].
+    pub fn names() -> impl Iterator<Item = &'static str> {
+        Self::ALL.into_iter().map(Material::as_str)
+    }
+
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "flat" => Some(Material::Flat),
@@ -64,5 +73,30 @@ impl RenderedAvatar {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_round_trips_and_is_unique() {
+        for m in Material::ALL {
+            assert_eq!(Material::parse(m.as_str()), Some(m));
+        }
+        let mut names: Vec<_> = Material::names().collect();
+        let n = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), n);
+        assert_eq!(Material::ALL[0], Material::default());
+    }
+
+    #[test]
+    fn parse_rejects_unknown_and_wrong_case() {
+        assert_eq!(Material::parse("nope"), None);
+        assert_eq!(Material::parse("Glass"), None);
+        assert_eq!(Material::parse(""), None);
     }
 }
