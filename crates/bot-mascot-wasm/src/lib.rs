@@ -16,7 +16,7 @@ use bot_mascot_core::{
     DEFAULT_COLOR, DEFAULT_DEPTH, DEFAULT_EYE_COLOR,
 };
 use bot_mascot_render::fluffy::{build_mesh, dye_ramp, MeshOptions};
-use bot_mascot_render::glass::{bake_volume_3d, GRID_HI, GRID_LO};
+use bot_mascot_render::glass::{bake_volume_3d, bake_volume_3d_with, GlassStyle, GRID_HI, GRID_LO};
 use bot_mascot_render::shape::MaterialShape;
 use bot_mascot_render::Material;
 use serde::{Deserialize, Serialize};
@@ -78,6 +78,12 @@ fn parse_opts(options_json: Option<String>) -> Result<RenderOptions, JsValue> {
         }
         _ => Ok(RenderOptions::default()),
     }
+}
+
+/// Built-in material names as a JSON array, in display order.
+#[wasm_bindgen(js_name = materialIdsJson)]
+pub fn material_ids_json() -> String {
+    serde_json::to_string(&Material::names().collect::<Vec<_>>()).unwrap_or_else(|_| "[]".into())
 }
 
 #[wasm_bindgen(js_name = validateAvatarJson)]
@@ -620,6 +626,31 @@ impl WasmAvatar {
         let radius = ((rx * rx + ry * ry + rz * rz).sqrt() + 4.0).ceil();
         let (nxy, nz) = if hi_res { GRID_HI } else { GRID_LO };
         let sdf = bake_volume_3d(vol, nxy, nz);
+        GlassSdfData {
+            data_f16: sdf.data_f16,
+            nxy: nxy as u32,
+            nz: nz as u32,
+            box_min: sdf.box_min,
+            box_span: sdf.box_span,
+            voxel_step: sdf.voxel_step,
+            cx: b.min_x + rx,
+            cy: b.min_y + ry,
+            bottom_y: sdf.bottom_y,
+            radius,
+            half_depth: sdf.half_depth,
+        }
+    }
+
+    /// Bake the 3D metal SDF (same layout as [`Self::bake_glass_sdf`], metal fillet/dome tuning).
+    #[wasm_bindgen(js_name = bakeMetalSdf)]
+    pub fn bake_metal_sdf(&self, hi_res: bool) -> GlassSdfData {
+        let vol = self.prepared.volume();
+        let b = vol.bounds;
+        let rx = (b.max_x - b.min_x) / 2.0;
+        let ry = (b.max_y - b.min_y) / 2.0;
+        let (nxy, nz) = if hi_res { GRID_HI } else { GRID_LO };
+        let sdf = bake_volume_3d_with(vol, nxy, nz, &GlassStyle::Metal.sdf_options());
+        let radius = ((rx * rx + ry * ry + sdf.half_depth * sdf.half_depth).sqrt() + 4.0).ceil();
         GlassSdfData {
             data_f16: sdf.data_f16,
             nxy: nxy as u32,

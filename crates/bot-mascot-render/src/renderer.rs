@@ -1,6 +1,6 @@
 use crate::flat::{hex_to_sk_color, matrix_to_skia, paint_eye_on_pixmap, paint_ribbon_on_pixmap, svg_path_to_skia};
-use crate::fluffy::{FluffyRenderer, RenderedMaterial};
-use crate::glass::GlassRenderer;
+use crate::fluffy::{FluffyFinish, FluffyRenderer, RenderedMaterial};
+use crate::glass::{GlassRenderer, GlassStyle};
 use crate::shape::{Capsule, MaterialShape};
 use crate::{Material, RenderedAvatar};
 use bot_mascot_core::path::{filled_area, flatten_path, parse_path, serialize_path, Bounds, Segment};
@@ -10,35 +10,54 @@ use bot_mascot_core::{
     build_volume, AvatarBody, AvatarDefinition, AvatarEyes, AvatarFrame, Box2D, FrameShape,
     PreparedAvatar, RenderOptions, Volume, DEFAULT_COLOR, DEFAULT_EYE_COLOR,
 };
+use crate::soft::{soft_sprite, SoftMaterial, SPRITE_SIZE};
 use std::collections::HashMap;
+use std::sync::Arc;
 use tiny_skia::{
     FillRule, FilterQuality, IntSize, Paint, Path, Pixmap, PixmapPaint, Transform,
 };
+
+struct CachedSoftSprite {
+    size: u32,
+    premultiplied: Vec<u8>,
+}
 
 struct GpuState {
     device: wgpu::Device,
     queue: wgpu::Queue,
     fluffy: Option<FluffyRenderer>,
     glass: Option<GlassRenderer>,
+    metal: Option<GlassRenderer>,
 }
 
-/// Unified avatar renderer supporting `Flat`, `Fluffy`, and `Glass` materials.
+/// The fluffy-renderer finish that draws `material` (matte is fluffy without the pile).
+fn fluffy_finish(material: Material) -> FluffyFinish {
+    if material == Material::Matte {
+        FluffyFinish::Matte
+    } else {
+        FluffyFinish::Fluffy
+    }
+}
+
+/// Unified avatar renderer supporting `Flat`, `Fluffy`, `Glass`, `Matte`, `Metal`, and `Soft` materials.
 pub struct AvatarRenderer {
     gpu: Option<GpuState>,
     path_cache: HashMap<String, (String, Option<Path>)>,
     pixmap_scratch: Option<Pixmap>,
     straight_scratch: Vec<u8>,
+    soft_cache: HashMap<String, Arc<CachedSoftSprite>>,
 }
 
 impl AvatarRenderer {
-    /// Create a renderer without initializing GPU yet (flat works immediately; on native,
-    /// fluffy/glass lazily initialize a headless wgpu device on first use).
+    /// Create a renderer without initializing GPU yet (flat/soft work immediately; on native,
+    /// GPU materials lazily initialize a headless wgpu device on first use).
     pub fn new() -> Self {
         Self {
             gpu: None,
             path_cache: HashMap::new(),
             pixmap_scratch: None,
             straight_scratch: Vec::new(),
+            soft_cache: HashMap::new(),
         }
     }
 
@@ -50,16 +69,56 @@ impl AvatarRenderer {
                 queue,
                 fluffy: None,
                 glass: None,
+                metal: None,
             }),
             path_cache: HashMap::new(),
             pixmap_scratch: None,
             straight_scratch: Vec::new(),
+            soft_cache: HashMap::new(),
         }
     }
 
     /// Number of cached parsed 2D vector paths.
     pub fn cached_path_count(&self) -> usize {
         self.path_cache.len()
+    }
+
+    /// Cached premultiplied CPU soft sprite for a body outline and colour (None for non-hex colours).
+    fn cached_soft_sprite(&mut self, d: &str, color: &str) -> Option<Arc<CachedSoftSprite>> {
+        let key = format!("{d}|{color}");
+        if let Some(hit) = self.soft_cache.get(&key) {
+            return Some(hit.clone());
+        }
+        let sprite = soft_sprite(d, color, &SoftMaterial::default(), SPRITE_SIZE, 270.0)?;
+        let cached = Arc::new(CachedSoftSprite {
+            size: sprite.size as u32,
+            premultiplied: sprite.premultiplied(),
+        });
+        if self.soft_cache.len() >= 96 {
+            self.soft_cache.clear();
+        }
+        self.soft_cache.insert(key, cached.clone());
+        Some(cached)
+    }
+
+    /// Soft needs no GPU: the body faces front (as in open-bot-avatar) and is one cached sprite.
+    #[allow(clippy::too_many_arguments)]
+    fn render_soft_frame(
+        &mut self,
+        body_path: &str,
+        options: &RenderOptions,
+        build: impl FnOnce(&RenderOptions) -> Result<AvatarFrame, String>,
+        pixels: u32,
+        scale: f64,
+        off_x: f64,
+        off_y: f64,
+    ) -> Result<Pixmap, String> {
+        let mut front = options.clone();
+        front.view = Some(bot_mascot_core::ViewRotation { yaw: 0.0, pitch: 0.0 });
+        let frame = build(&front)?;
+        let soft = self.cached_soft_sprite(body_path, &frame.color);
+        let material = if soft.is_some() { Material::Soft } else { Material::Flat };
+        Ok(self.composite_frame(&frame, material, None, soft.as_deref(), pixels, scale, off_x, off_y))
     }
 
     fn ensure_cached_paths(&mut self, frame: &AvatarFrame) {
@@ -144,6 +203,7 @@ impl AvatarRenderer {
             queue,
             fluffy: None,
             glass: None,
+            metal: None,
         });
         Ok(())
     }
@@ -161,6 +221,7 @@ impl AvatarRenderer {
         self.gpu.is_some()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_material_shape(
         &mut self,
         material: Material,
@@ -172,7 +233,7 @@ impl AvatarRenderer {
         eyes: &[bot_mascot_core::SurfaceEye],
         scale: f64,
     ) -> Option<RenderedMaterial> {
-        if material == Material::Flat {
+        if matches!(material, Material::Flat | Material::Soft) {
             return None;
         }
         if !self.ensure_gpu_sync() {
@@ -180,8 +241,8 @@ impl AvatarRenderer {
         }
         let gpu = self.gpu.as_mut()?;
         match material {
-            Material::Flat => None,
-            Material::Fluffy => {
+            Material::Flat | Material::Soft => None,
+            Material::Fluffy | Material::Matte => {
                 let r = gpu
                     .fluffy
                     .get_or_insert_with(|| FluffyRenderer::new(&gpu.device, &gpu.queue));
@@ -195,12 +256,29 @@ impl AvatarRenderer {
                     ink,
                     eyes,
                     scale,
+                    fluffy_finish(material),
                 ))
             }
             Material::Glass => {
                 let r = gpu
                     .glass
                     .get_or_insert_with(|| GlassRenderer::new(&gpu.device, &gpu.queue));
+                Some(r.render_to_rgba(
+                    &gpu.device,
+                    &gpu.queue,
+                    shape_key,
+                    shape,
+                    view,
+                    color,
+                    ink,
+                    eyes,
+                    scale,
+                ))
+            }
+            Material::Metal => {
+                let r = gpu
+                    .metal
+                    .get_or_insert_with(|| GlassRenderer::with_style(&gpu.device, &gpu.queue, GlassStyle::Metal));
                 Some(r.render_to_rgba(
                     &gpu.device,
                     &gpu.queue,
@@ -251,6 +329,11 @@ impl AvatarRenderer {
         origin_y: f64,
         span: f64,
     ) -> Result<RenderedAvatar, String> {
+        if material == Material::Soft && options.depth != Some(0.0) {
+            let scale = pixels as f64 / span;
+            let pm = self.render_soft_frame(&def.body.path, options, |o| avatar_frame(def, o), pixels, scale, origin_x * scale, origin_y * scale)?;
+            return Ok(RenderedAvatar { width: pixels, height: pixels, data: pm.take() });
+        }
         let frame = avatar_frame(def, options)?;
         if material == Material::Flat || options.depth == Some(0.0) {
             let pm = crate::flat::paint_flat_frame(&frame, pixels, pixels, origin_x, origin_y, span);
@@ -299,6 +382,7 @@ impl AvatarRenderer {
             &frame,
             material,
             coat.as_ref(),
+            None,
             pixels,
             scale,
             off_x,
@@ -325,11 +409,31 @@ impl AvatarRenderer {
     ) -> Option<RenderedMaterial> {
         let gpu = self.gpu.as_mut()?;
         match material {
-            Material::Flat => None,
-            Material::Fluffy => {
+            Material::Flat | Material::Soft => None,
+            Material::Fluffy | Material::Matte => {
                 let r = gpu
                     .fluffy
                     .get_or_insert_with(|| FluffyRenderer::new(&gpu.device, &gpu.queue));
+                Some(
+                    r.render_to_rgba_async(
+                        &gpu.device,
+                        &gpu.queue,
+                        shape_key,
+                        shape,
+                        view,
+                        color,
+                        ink,
+                        eyes,
+                        scale,
+                        fluffy_finish(material),
+                    )
+                    .await,
+                )
+            }
+            Material::Glass => {
+                let r = gpu
+                    .glass
+                    .get_or_insert_with(|| GlassRenderer::new(&gpu.device, &gpu.queue));
                 Some(
                     r.render_to_rgba_async(
                         &gpu.device,
@@ -345,10 +449,10 @@ impl AvatarRenderer {
                     .await,
                 )
             }
-            Material::Glass => {
+            Material::Metal => {
                 let r = gpu
-                    .glass
-                    .get_or_insert_with(|| GlassRenderer::new(&gpu.device, &gpu.queue));
+                    .metal
+                    .get_or_insert_with(|| GlassRenderer::with_style(&gpu.device, &gpu.queue, GlassStyle::Metal));
                 Some(
                     r.render_to_rgba_async(
                         &gpu.device,
@@ -376,7 +480,7 @@ impl AvatarRenderer {
     ) -> &[u8] {
         let frame = prepared.live_frame(options);
         let scale = pixels as f64 / 100.0;
-        let pm = self.composite_frame(&frame, Material::Flat, None, pixels, scale, 0.0, 0.0);
+        let pm = self.composite_frame(&frame, Material::Flat, None, None, pixels, scale, 0.0, 0.0);
         self.write_straight_from_pixmap(&pm);
         self.pixmap_scratch = Some(pm);
         &self.straight_scratch
@@ -390,16 +494,25 @@ impl AvatarRenderer {
         material: Material,
         pixels: u32,
     ) -> &[u8] {
+        if material == Material::Soft && options.depth != Some(0.0) {
+            let scale = pixels as f64 / 100.0;
+            let body = prepared.definition().body.path.clone();
+            if let Ok(pm) = self.render_soft_frame(&body, options, |o| Ok(prepared.live_frame(o)), pixels, scale, 0.0, 0.0) {
+                self.write_straight_from_pixmap(&pm);
+                self.pixmap_scratch = Some(pm);
+                return &self.straight_scratch;
+            }
+        }
         let frame = prepared.live_frame(options);
         let scale = pixels as f64 / 100.0;
         if material == Material::Flat || options.depth == Some(0.0) {
-            let pm = self.composite_frame(&frame, Material::Flat, None, pixels, scale, 0.0, 0.0);
+            let pm = self.composite_frame(&frame, Material::Flat, None, None, pixels, scale, 0.0, 0.0);
             self.write_straight_from_pixmap(&pm);
             self.pixmap_scratch = Some(pm);
             return &self.straight_scratch;
         }
         if self.gpu.is_none() && self.init_gpu_async().await.is_err() {
-            let pm = self.composite_frame(&frame, Material::Flat, None, pixels, scale, 0.0, 0.0);
+            let pm = self.composite_frame(&frame, Material::Flat, None, None, pixels, scale, 0.0, 0.0);
             self.write_straight_from_pixmap(&pm);
             self.pixmap_scratch = Some(pm);
             return &self.straight_scratch;
@@ -420,7 +533,7 @@ impl AvatarRenderer {
         } else {
             None
         };
-        let pm = self.composite_frame(&frame, material, coat.as_ref(), pixels, scale, 0.0, 0.0);
+        let pm = self.composite_frame(&frame, material, coat.as_ref(), None, pixels, scale, 0.0, 0.0);
         self.write_straight_from_pixmap(&pm);
         self.pixmap_scratch = Some(pm);
         &self.straight_scratch
@@ -438,12 +551,18 @@ impl AvatarRenderer {
         origin_y: f64,
         span: f64,
     ) -> Result<RenderedAvatar, String> {
-        let frame = avatar_frame(def, options)?;
         let scale = pixels as f64 / span;
         let off_x = origin_x * scale;
         let off_y = origin_y * scale;
+        if material == Material::Soft && options.depth != Some(0.0) {
+            let pm = self.render_soft_frame(&def.body.path, options, |o| avatar_frame(def, o), pixels, scale, off_x, off_y)?;
+            let data = pm.data().to_vec();
+            self.pixmap_scratch = Some(pm);
+            return Ok(RenderedAvatar { width: pixels, height: pixels, data });
+        }
+        let frame = avatar_frame(def, options)?;
         if material == Material::Flat || options.depth == Some(0.0) {
-            let pm = self.composite_frame(&frame, Material::Flat, None, pixels, scale, off_x, off_y);
+            let pm = self.composite_frame(&frame, Material::Flat, None, None, pixels, scale, off_x, off_y);
             let data = pm.data().to_vec();
             self.pixmap_scratch = Some(pm);
             return Ok(RenderedAvatar {
@@ -479,6 +598,7 @@ impl AvatarRenderer {
             &frame,
             material,
             coat.as_ref(),
+            None,
             pixels,
             scale,
             off_x,
@@ -499,6 +619,7 @@ impl AvatarRenderer {
         frame: &AvatarFrame,
         material: Material,
         coat: Option<&RenderedMaterial>,
+        soft: Option<&CachedSoftSprite>,
         pixels: u32,
         scale: f64,
         off_x: f64,
@@ -541,6 +662,7 @@ impl AvatarRenderer {
         fill_paint.set_color(fill_color);
 
         let mut coat_painted = false;
+        let mut soft_painted = false;
         for shape in &frame.shapes {
             match shape {
                 FrameShape::Slice { key, path, matrix } => {
@@ -564,6 +686,13 @@ impl AvatarRenderer {
                             && let Some((_, Some(sk_path))) = self.path_cache.get(path.as_str())
                         {
                             pixmap.fill_path(sk_path, &fill_paint, meta.rule, tf, None);
+                        }
+                    } else if let Some(sprite) = soft {
+                        // The sprite takes the place of the slice stack, under the root's motion.
+                        if !soft_painted {
+                            soft_painted = true;
+                            let body_tf = matrix_to_skia(mat_mul(frame.root, frame.body_matrix), scale, off_x, off_y);
+                            draw_rgba_rect(&mut pixmap, &sprite.premultiplied, sprite.size, 0.0, 0.0, 100.0, 100.0, body_tf);
                         }
                     } else if let Some(c) = coat {
                         if !coat_painted {
@@ -615,7 +744,7 @@ impl AvatarRenderer {
         color: &str,
         tf: Transform,
     ) -> bool {
-        if material == Material::Flat {
+        if matches!(material, Material::Flat | Material::Soft) {
             return false;
         }
         const RADIUS: f64 = 12.0;

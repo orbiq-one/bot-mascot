@@ -52,6 +52,9 @@ fn render_flat_fluffy_glass_headless() {
     for (name, def, opts, mat) in [
         ("mug_flat", &mug, RenderOptions::default(), Material::Flat),
         ("mug_fluffy", &mug, RenderOptions::default(), Material::Fluffy),
+        ("mug_matte", &mug, RenderOptions::default(), Material::Matte),
+        ("mug_metal", &mug, RenderOptions::default(), Material::Metal),
+        ("mug_soft", &mug, RenderOptions { color: Some("#3b82f6".into()), ..Default::default() }, Material::Soft),
         (
             "mug_glass",
             &mug,
@@ -91,4 +94,38 @@ fn render_flat_fluffy_glass_headless() {
         let straight = img.to_straight_rgba();
         assert_eq!(straight.len(), 256 * 256 * 4);
     }
+}
+
+#[test]
+fn soft_is_cpu_rendered_and_differs_from_flat() {
+    let mut renderer = AvatarRenderer::new();
+    let mug = get_example("mug").unwrap();
+    let opts = RenderOptions { color: Some("#3b82f6".into()), ..Default::default() };
+    let flat = renderer.render(&mug, &opts, Material::Flat, 128).unwrap();
+    let soft = renderer.render(&mug, &opts, Material::Soft, 128).unwrap();
+    assert_eq!(soft.data.len(), flat.data.len());
+    assert!(soft.data.chunks_exact(4).filter(|p| p[3] > 10).count() > 1000);
+    assert_ne!(soft.data, flat.data, "soft must shade the body, not paint it flat");
+}
+
+#[test]
+fn matte_and_metal_produce_distinct_gpu_renders() {
+    let mut renderer = AvatarRenderer::new();
+    let mug = get_example("mug").unwrap();
+    let opts = RenderOptions { color: Some("#3b82f6".into()), ..Default::default() };
+    let flat = renderer.render(&mug, &opts, Material::Flat, 128).unwrap();
+    let fluffy = renderer.render(&mug, &opts, Material::Fluffy, 128).unwrap();
+    if fluffy.data == flat.data {
+        // No GPU adapter available in this environment; GPU materials fall back to flat.
+        return;
+    }
+    let glass = renderer.render(&mug, &opts, Material::Glass, 128).unwrap();
+    let matte = renderer.render(&mug, &opts, Material::Matte, 128).unwrap();
+    let metal = renderer.render(&mug, &opts, Material::Metal, 128).unwrap();
+
+    assert_ne!(matte.data, flat.data, "matte must differ from flat");
+    assert_ne!(matte.data, fluffy.data, "matte must differ from fluffy");
+    assert_ne!(metal.data, flat.data, "metal must differ from flat");
+    assert_ne!(metal.data, glass.data, "metal must differ from glass");
+    assert_ne!(metal.data, matte.data, "metal must differ from matte");
 }

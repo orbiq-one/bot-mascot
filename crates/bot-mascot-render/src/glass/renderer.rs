@@ -1,7 +1,8 @@
 //! wgpu ray-marched glass renderer. Matches Open Bot Avatar's dom/glass/renderer.ts.
 
 use crate::fluffy::renderer::{align_to, read_buffer_rgba, RenderedMaterial};
-use crate::glass::sdf::{bake_volume_3d, GRID_HI, GRID_LO};
+use crate::glass::sdf::{bake_volume_3d_with, GRID_HI, GRID_LO};
+pub use crate::glass::GlassStyle;
 use crate::shape::MaterialShape;
 use crate::socket::{exposed_height, socket_key, socket_region, socket_tile, SOCKET_TILE};
 use bot_mascot_core::color::{parse_hex, Rgb};
@@ -67,13 +68,19 @@ pub struct GlassRenderer {
     socket_tiles: HashMap<String, Vec<u8>>,
     uploaded_contours: [String; 2],
     target: Option<CachedGlassTarget>,
+    style: GlassStyle,
 }
 
 impl GlassRenderer {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        Self::with_style(device, queue, GlassStyle::Glass)
+    }
+
+    pub fn with_style(device: &wgpu::Device, queue: &wgpu::Queue, style: GlassStyle) -> Self {
+        let (label, source) = style.shader();
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("glass.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("glass.wgsl").into()),
+            label: Some(label),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         });
 
         let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -234,6 +241,7 @@ impl GlassRenderer {
             socket_tiles: HashMap::new(),
             uploaded_contours: [String::new(), String::new()],
             target: None,
+            style,
         }
     }
 
@@ -337,7 +345,7 @@ impl GlassRenderer {
             }
             MaterialShape::Volume(vol) => {
                 let (nxy, nz) = if want_hi { GRID_HI } else { GRID_LO };
-                let sdf = bake_volume_3d(vol, nxy, nz);
+                let sdf = bake_volume_3d_with(vol, nxy, nz, &self.style.sdf_options());
                 let radius =
                     ((rx * rx + ry * ry + sdf.half_depth * sdf.half_depth).sqrt() + GLASS_REACH)
                         .ceil();

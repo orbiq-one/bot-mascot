@@ -13,7 +13,9 @@
       "open-bot-avatar": ["./src/oba-wasm.ts"],
       "open-bot-avatar/dom": ["./src/oba-wasm.ts"],
       "open-bot-avatar/materials/fluffy": ["./src/oba-wasm.ts"],
-      "open-bot-avatar/materials/glass": ["./src/oba-wasm.ts"]
+      "open-bot-avatar/materials/glass": ["./src/oba-wasm.ts"],
+      "open-bot-avatar/materials/matte": ["./src/oba-wasm.ts"],
+      "open-bot-avatar/materials/metal": ["./src/oba-wasm.ts"]
     }
   },
   "include": ["src"]

@@ -22,11 +22,13 @@ export interface AvatarDefinition {
 }
 
 export interface MaterialToken {
-  readonly id: 'fluffy' | 'glass';
+  readonly id: 'fluffy' | 'glass' | 'matte' | 'metal';
 }
 
 export const fluffy: MaterialToken = Object.freeze({ id: 'fluffy' });
 export const glass: MaterialToken = Object.freeze({ id: 'glass' });
+export const matte: MaterialToken = Object.freeze({ id: 'matte' });
+export const metal: MaterialToken = Object.freeze({ id: 'metal' });
 export type AvatarMaterial = 'flat' | MaterialToken;
 
 export interface AvatarOptions {
@@ -75,6 +77,7 @@ export interface WasmAvatarHandle {
   ): void;
   buildFluffyMesh(cell: number): FluffyMeshDataHandle;
   bakeGlassSdf(hiRes: boolean): GlassSdfDataHandle;
+  bakeMetalSdf(hiRes: boolean): GlassSdfDataHandle;
   stepMaterialFrameJson(
     nowMs: number,
     timeS: number,
@@ -127,7 +130,7 @@ function getWebGLRenderer(): SharedWebGLRenderer | null {
   return sharedWebGL;
 }
 
-function materialNameOf(m: AvatarMaterial | undefined): 'flat' | 'fluffy' | 'glass' {
+function materialNameOf(m: AvatarMaterial | undefined): 'flat' | 'fluffy' | 'glass' | 'matte' | 'metal' {
   if (!m || m === 'flat') return 'flat';
   return m.id;
 }
@@ -265,9 +268,11 @@ export function mountAvatar(
         ) as MaterialFramePayload;
         const scale = pixels / 100;
         const coat =
-          mat === 'fluffy'
-            ? glr.renderFluffy(handle, wasm.dyeRampRgba, frame, scale)
-            : glr.renderGlass(handle, frame, scale);
+          mat === 'fluffy' || mat === 'matte'
+            ? glr.renderFluffy(handle, wasm.dyeRampRgba, frame, scale, mat)
+            : mat === 'metal'
+              ? glr.renderMetal(handle, frame, scale)
+              : glr.renderGlass(handle, frame, scale);
         compositeMaterialToCanvas(glr, canvas, frame, coat, pixels);
       } else {
         handle.stepAndPaintFlat(

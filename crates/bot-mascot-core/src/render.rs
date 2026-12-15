@@ -146,6 +146,13 @@ pub struct AvatarFrame {
     pub root: Matrix,
     pub shapes: Vec<FrameShape>,
     pub surface: FrameSurface,
+    /// The body's shrink about its pivot (before `root`): where a whole-body sprite is drawn.
+    #[serde(skip, default = "identity_matrix")]
+    pub body_matrix: Matrix,
+}
+
+fn identity_matrix() -> Matrix {
+    [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1190,6 +1197,7 @@ fn flat_frame_prepared(
             scale: fx.body,
             eyes: if fx.body > 0.0 { eyes } else { Vec::new() },
         },
+        body_matrix: shrink(identity_matrix()),
     }
 }
 
