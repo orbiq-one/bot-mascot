@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/bot-mascot-core",
+    "crates/bot-mascot-ffi",
     "crates/bot-mascot-render",
     "crates/bot-mascot-wasm",
 ]

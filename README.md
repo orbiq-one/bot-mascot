@@ -67,6 +67,41 @@ let straight_rgba = img.to_straight_rgba();
 
 For real-time loops, create a `PreparedAvatar` once per avatar definition and reuse it across frames instead of re-preparing geometry on every tick. To integrate with an existing `wgpu` application, construct the renderer with `AvatarRenderer::from_wgpu(device, queue)`.
 
+## Use from a Go app on macOS
+
+The [Go module](go) loads the native Rust renderer with `purego`. The [AppKit example](go/examples/desktop) uses `github.com/tmc/apple` without cgo or a web view.
+
+To run the example on Apple Silicon, install Rust and Go 1.26 or later. From the repository root, run:
+
+```sh
+cargo build --release -p bot-mascot-ffi
+export BOT_MASCOT_DYLIB="$PWD/target/release/libbot_mascot_ffi.dylib"
+cd go
+CGO_ENABLED=0 go test ./...
+CGO_ENABLED=0 go run ./examples/desktop
+```
+
+Import `mascot "github.com/orbiq-one/bot-mascot/go"` to render frames without AppKit:
+
+```go
+avatar, err := mascot.New(mascot.Options{Shape: "mug", Material: mascot.Fluffy, Size: 512})
+if err != nil {
+    return err
+}
+defer avatar.Close()
+avatar.SetState(mascot.Working)
+avatar.SetMood(mascot.Happy)
+frame, err := avatar.Render(time.Now())
+if err != nil {
+    return err
+}
+return png.Encode(w, frame) // w is an io.Writer.
+```
+
+Keep the avatar open across frames to reuse the renderer. GPU materials read pixels back to CPU memory before display.
+
+To distribute a macOS app, copy the matching `libbot_mascot_ffi.dylib` into the app bundle's `Contents/Frameworks` directory. Sign the library before signing the app. Leave `BOT_MASCOT_DYLIB` unset to load the bundled library. End users don't need Rust.
+
 ## Use from a web app (Bun)
 
 Prebuilt WASM and JavaScript artifacts are committed under `crates/bot-mascot-wasm/pkg`, so consumers do not need a Rust toolchain or an npm registry publish.
