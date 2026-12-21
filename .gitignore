@@ -20,6 +20,11 @@ rustc-ice-*.txt
 node_modules/
 apps/studio/dist/
 
+# SwiftPM and generated native binary
+.build/
+.swiftpm/
+/swift/BotMascotNative.xcframework/
+
 # OS & editor junk
 .DS_Store
 *.swp

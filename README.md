@@ -16,6 +16,10 @@ Try the interactive studio online at [orbiq-one.github.io/bot-mascot](https://or
 | [`apps/studio`](apps/studio) | Interactive React and Vite studio for previewing shapes, states, moods, colors, and materials in the browser. |
 | [`gallery`](gallery) | Community avatar JSON definitions and color presets. |
 
+## Use from SwiftUI (macOS and iOS)
+
+See the [SwiftUI guide](docs/swift.md) for the `BotAvatar` view, XCFramework builds, and Xcode setup.
+
 ## Use from another Rust project
 
 Add the crates you need from Git in your `Cargo.toml`:

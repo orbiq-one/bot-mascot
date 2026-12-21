@@ -1,0 +1,4 @@
+module BotMascotNative {
+    header "bot_mascot.h"
+    export *
+}
