@@ -115,6 +115,7 @@ export declare class SharedWebGLRenderer {
     private socketCache;
     private uploadedContours;
     private uploadedDye;
+    private metalEyeRegions;
     static tryCreate(): SharedWebGLRenderer | null;
     private constructor();
     private uploadEyes;

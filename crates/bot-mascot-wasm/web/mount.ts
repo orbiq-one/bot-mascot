@@ -201,10 +201,42 @@ export function mountAvatar(
   window.addEventListener('pointermove', onPointerMove, { passive: true });
   window.addEventListener('pointerleave', onPointerLeave, { passive: true });
 
+  // Observers replace a per-frame getBoundingClientRect (a forced layout) and skip offscreen frames.
+  let boxW = 0;
+  let boxH = 0;
+  let visible = true;
+  const resizeObserver =
+    typeof ResizeObserver === 'undefined'
+      ? null
+      : new ResizeObserver((entries) => {
+          const box = entries[entries.length - 1].contentRect;
+          boxW = box.width;
+          boxH = box.height;
+        });
+  resizeObserver?.observe(element);
+  const intersectionObserver =
+    typeof IntersectionObserver === 'undefined'
+      ? null
+      : new IntersectionObserver((entries) => {
+          const wasVisible = visible;
+          visible = entries[entries.length - 1].isIntersecting;
+          if (visible && !wasVisible && !opts.still && !destroyed) {
+            cancelAnimationFrame(rafId);
+            rafId = requestAnimationFrame(loop);
+          }
+        });
+  intersectionObserver?.observe(element);
+
   const renderFrame = (now: number) => {
     if (destroyed) return;
-    const rect = element.getBoundingClientRect();
-    const cssSize = Math.max(16, Math.round(Math.min(rect.width, rect.height) || 96));
+    const following = !opts.lookAt && opts.followPointer && pointer !== null;
+    let rect: DOMRect | null = null;
+    if (following || !resizeObserver || (boxW === 0 && boxH === 0)) {
+      rect = element.getBoundingClientRect();
+      boxW = rect.width;
+      boxH = rect.height;
+    }
+    const cssSize = Math.max(16, Math.round(Math.min(boxW, boxH) || 96));
     const dpr = window.devicePixelRatio || 1;
     const pixels = Math.min(1024, Math.max(32, Math.round(cssSize * dpr)));
     const mat = materialNameOf(opts.material);
@@ -222,7 +254,7 @@ export function mountAvatar(
       hasTarget = true;
       tx = opts.lookAt.x;
       ty = opts.lookAt.y;
-    } else if (opts.followPointer && pointer) {
+    } else if (following && pointer && rect) {
       const g = wasm.pointerGaze(
         pointer.x,
         pointer.y,
@@ -292,6 +324,7 @@ export function mountAvatar(
 
   const loop = (now: number) => {
     if (destroyed) return;
+    if (!visible && !opts.still) return;
     renderFrame(now);
     if (!opts.still) {
       rafId = requestAnimationFrame(loop);
@@ -311,6 +344,7 @@ export function mountAvatar(
         cancelAnimationFrame(rafId);
         renderFrame(performance.now());
       } else if (wasStill) {
+        cancelAnimationFrame(rafId);
         rafId = requestAnimationFrame(loop);
       }
     },
@@ -319,6 +353,8 @@ export function mountAvatar(
       cancelAnimationFrame(rafId);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerleave', onPointerLeave);
+      resizeObserver?.disconnect();
+      intersectionObserver?.disconnect();
       handle.free();
       element.replaceChildren();
     },

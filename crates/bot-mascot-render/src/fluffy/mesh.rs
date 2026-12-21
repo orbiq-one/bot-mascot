@@ -8,6 +8,34 @@ use bot_mascot_core::path::EdgeBands;
 use bot_mascot_core::validate::{EYE_H, EYE_W, GAZE_X, GAZE_Y, HAPPY_ARC_HALF_WIDTH, HAPPY_ARC_STROKE};
 use bot_mascot_core::{PartKind, Volume, VolumePart};
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
+
+// Integer keys only and never iterated, so a non-DoS-resistant hash is safe and much faster than SipHash.
+#[derive(Default)]
+struct FxHasher(u64);
+
+impl Hasher for FxHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(b as u64);
+        }
+    }
+    fn write_u32(&mut self, n: u32) {
+        self.write_u64(n as u64);
+    }
+    fn write_i64(&mut self, n: i64) {
+        self.write_u64(n as u64);
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
+type FastSet<K> = HashSet<K, BuildHasherDefault<FxHasher>>;
 
 pub const STEP: f64 = 1.05;
 const PAD: f64 = 3.0 * STEP;
@@ -167,7 +195,7 @@ fn add_part(g: &mut Grid, part: &VolumePart) {
                     } else if top == 0.0 {
                         side
                     } else {
-                        side.hypot(top)
+                        (side * side + top * top).sqrt()
                     };
                     (1.0 - mag) * scale
                 } else {
@@ -305,7 +333,7 @@ fn merge_mesh(g: &Grid, vertices: &[f64], indices: &[u32], cell: f64) -> (Vec<f6
     let across = ((g.nx as f64 * STEP) / cell).ceil() as i64 + 1;
     let down = ((g.ny as f64 * STEP) / cell).ceil() as i64 + 1;
     let mut ids = vec![0u32; count];
-    let mut known: HashMap<i64, u32> = HashMap::new();
+    let mut known: FastMap<i64, u32> = FastMap::default();
     let mut sums: Vec<f64> = Vec::new();
 
     for i in 0..count {
@@ -372,7 +400,7 @@ fn merge_mesh(g: &Grid, vertices: &[f64], indices: &[u32], cell: f64) -> (Vec<f6
         merged.extend_from_slice(&[x, y, z, nx, ny, nz]);
     }
 
-    let mut seen: HashSet<(u32, u32, u32)> = HashSet::new();
+    let mut seen: FastSet<(u32, u32, u32)> = FastSet::default();
     let mut triangles = Vec::new();
     for chunk in indices.chunks_exact(3) {
         let a = ids[chunk[0] as usize];
@@ -460,11 +488,11 @@ fn refine_sockets(vertices: &mut Vec<f64>, indices: &[u32], vol: &Volume, cell: 
         vol.eye_scale * (EYE_W * (HAPPY_ARC_HALF_WIDTH + HAPPY_ARC_STROKE / 2.0) + GAZE_X) + pad;
     let reach_y = vol.eye_scale * (EYE_H / 2.0 + GAZE_Y) + pad;
     let mut refined = Vec::new();
-    let mut midpoints: HashMap<(u32, u32), u32> = HashMap::new();
+    let mut midpoints: FastMap<(u32, u32), u32> = FastMap::default();
 
     fn midpoint(
         vertices: &mut Vec<f64>,
-        midpoints: &mut HashMap<(u32, u32), u32>,
+        midpoints: &mut FastMap<(u32, u32), u32>,
         a: u32,
         b: u32,
     ) -> u32 {
@@ -485,7 +513,7 @@ fn refine_sockets(vertices: &mut Vec<f64>, indices: &[u32], vol: &Volume, cell: 
 
     fn split(
         vertices: &mut Vec<f64>,
-        midpoints: &mut HashMap<(u32, u32), u32>,
+        midpoints: &mut FastMap<(u32, u32), u32>,
         refined: &mut Vec<u32>,
         a: u32,
         b: u32,

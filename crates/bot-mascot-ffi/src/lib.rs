@@ -94,11 +94,8 @@ unsafe extern "C" fn mascot_v1_render(
             reduced_motion: frame.reduced_motion,
             ..Default::default()
         };
-        let pixels = a.renderer.render(&a.shape, &opts, a.material, a.size)?.data;
-        if pixels.len() != capacity {
-            return Err("incorrect pixel buffer size".into());
-        }
-        unsafe { std::ptr::copy_nonoverlapping(pixels.as_ptr(), out, capacity) };
+        let out = unsafe { std::slice::from_raw_parts_mut(out, capacity) };
+        a.renderer.render_into(&a.shape, &opts, a.material, a.size, out)?;
         Ok(1)
     })
 }

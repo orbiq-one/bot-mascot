@@ -4,7 +4,7 @@ use crate::glass::{GlassRenderer, GlassStyle};
 use crate::shape::{Capsule, MaterialShape};
 use crate::{Material, RenderedAvatar};
 use bot_mascot_core::path::{filled_area, flatten_path, parse_path, serialize_path, Bounds, Segment};
-use bot_mascot_core::render::{avatar_frame, mat_mul, prepared_volume, view_basis};
+use bot_mascot_core::render::{avatar_frame, mat_mul, view_basis};
 use bot_mascot_core::validate::analyze_body;
 use bot_mascot_core::{
     build_volume, AvatarBody, AvatarDefinition, AvatarEyes, AvatarFrame, Box2D, FrameShape,
@@ -14,7 +14,7 @@ use crate::soft::{soft_sprite, SoftMaterial, SPRITE_SIZE};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tiny_skia::{
-    FillRule, FilterQuality, IntSize, Paint, Path, Pixmap, PixmapPaint, Transform,
+    FillRule, Paint, Path, Pixmap, Transform,
 };
 
 struct CachedSoftSprite {
@@ -46,7 +46,10 @@ pub struct AvatarRenderer {
     pixmap_scratch: Option<Pixmap>,
     straight_scratch: Vec<u8>,
     soft_cache: HashMap<String, Arc<CachedSoftSprite>>,
+    mark_cache: HashMap<String, Option<Arc<MarkVolume>>>,
 }
+
+type MarkVolume = (Volume, f64, f64, f64, String);
 
 impl AvatarRenderer {
     /// Create a renderer without initializing GPU yet (flat/soft work immediately; on native,
@@ -58,6 +61,7 @@ impl AvatarRenderer {
             pixmap_scratch: None,
             straight_scratch: Vec::new(),
             soft_cache: HashMap::new(),
+            mark_cache: HashMap::new(),
         }
     }
 
@@ -75,6 +79,7 @@ impl AvatarRenderer {
             pixmap_scratch: None,
             straight_scratch: Vec::new(),
             soft_cache: HashMap::new(),
+            mark_cache: HashMap::new(),
         }
     }
 
@@ -352,21 +357,15 @@ impl AvatarRenderer {
             });
         }
 
-        let (validated, vol) = prepared_volume(def, options.depth)?;
+        let prepared = PreparedAvatar::new(def, options.depth)?;
         let scale = pixels as f64 / span;
         let off_x = origin_x * scale;
         let off_y = origin_y * scale;
-        let body_key = format!(
-            "{}|{}|{}",
-            validated.id,
-            validated.body.path,
-            options.depth.unwrap_or(bot_mascot_core::DEFAULT_DEPTH)
-        );
         let coat = if frame.surface.scale > 0.001 {
             self.render_material_shape_async(
                 material,
-                &body_key,
-                &MaterialShape::Volume(&vol),
+                prepared.id(),
+                &MaterialShape::Volume(prepared.volume()),
                 frame.surface.view,
                 &frame.color,
                 &frame.ink,
@@ -551,39 +550,60 @@ impl AvatarRenderer {
         origin_y: f64,
         span: f64,
     ) -> Result<RenderedAvatar, String> {
+        let pm = self.render_pixmap(def, options, material, pixels, origin_x, origin_y, span)?;
+        let data = pm.data().to_vec();
+        self.pixmap_scratch = Some(pm);
+        Ok(RenderedAvatar { width: pixels, height: pixels, data })
+    }
+
+    /// Render premultiplied RGBA straight into `out` (`pixels * pixels * 4` bytes) with no per-frame allocation.
+    pub fn render_into(
+        &mut self,
+        def: &AvatarDefinition,
+        options: &RenderOptions,
+        material: Material,
+        pixels: u32,
+        out: &mut [u8],
+    ) -> Result<(), String> {
+        let pm = self.render_pixmap(def, options, material, pixels, 0.0, 0.0, 100.0)?;
+        let result = if out.len() == pm.data().len() {
+            out.copy_from_slice(pm.data());
+            Ok(())
+        } else {
+            Err("incorrect pixel buffer size".into())
+        };
+        self.pixmap_scratch = Some(pm);
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_pixmap(
+        &mut self,
+        def: &AvatarDefinition,
+        options: &RenderOptions,
+        material: Material,
+        pixels: u32,
+        origin_x: f64,
+        origin_y: f64,
+        span: f64,
+    ) -> Result<Pixmap, String> {
         let scale = pixels as f64 / span;
         let off_x = origin_x * scale;
         let off_y = origin_y * scale;
         if material == Material::Soft && options.depth != Some(0.0) {
-            let pm = self.render_soft_frame(&def.body.path, options, |o| avatar_frame(def, o), pixels, scale, off_x, off_y)?;
-            let data = pm.data().to_vec();
-            self.pixmap_scratch = Some(pm);
-            return Ok(RenderedAvatar { width: pixels, height: pixels, data });
+            return self.render_soft_frame(&def.body.path, options, |o| avatar_frame(def, o), pixels, scale, off_x, off_y);
         }
         let frame = avatar_frame(def, options)?;
         if material == Material::Flat || options.depth == Some(0.0) {
-            let pm = self.composite_frame(&frame, Material::Flat, None, None, pixels, scale, off_x, off_y);
-            let data = pm.data().to_vec();
-            self.pixmap_scratch = Some(pm);
-            return Ok(RenderedAvatar {
-                width: pixels,
-                height: pixels,
-                data,
-            });
+            return Ok(self.composite_frame(&frame, Material::Flat, None, None, pixels, scale, off_x, off_y));
         }
 
-        let (validated, vol) = prepared_volume(def, options.depth)?;
-        let body_key = format!(
-            "{}|{}|{}",
-            validated.id,
-            validated.body.path,
-            options.depth.unwrap_or(bot_mascot_core::DEFAULT_DEPTH)
-        );
+        let prepared = PreparedAvatar::new(def, options.depth)?;
         let coat = if frame.surface.scale > 0.001 {
             self.render_material_shape(
                 material,
-                &body_key,
-                &MaterialShape::Volume(&vol),
+                prepared.id(),
+                &MaterialShape::Volume(prepared.volume()),
                 frame.surface.view,
                 &frame.color,
                 &frame.ink,
@@ -593,24 +613,7 @@ impl AvatarRenderer {
         } else {
             None
         };
-
-        let pixmap = self.composite_frame(
-            &frame,
-            material,
-            coat.as_ref(),
-            None,
-            pixels,
-            scale,
-            off_x,
-            off_y,
-        );
-        let data = pixmap.data().to_vec();
-        self.pixmap_scratch = Some(pixmap);
-        Ok(RenderedAvatar {
-            width: pixels,
-            height: pixels,
-            data,
-        })
+        Ok(self.composite_frame(&frame, material, coat.as_ref(), None, pixels, scale, off_x, off_y))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -784,15 +787,26 @@ impl AvatarRenderer {
             draw_rgba_rect(pixmap, &img.rgba, img.size, -r, -r, 2.0 * r, 2.0 * r, tf);
             true
         } else {
-            let Some((vol, m_scale, cx, cy, m_key)) = build_mark_outline_volume(d, box_, RADIUS, CENTRE, FIT) else {
+            let cache_key = format!("{d}|{}|{}|{}|{}", box_.x, box_.y, box_.w, box_.h);
+            if self.mark_cache.len() >= 64 && !self.mark_cache.contains_key(&cache_key) {
+                self.mark_cache.clear();
+            }
+            let Some(mark) = self
+                .mark_cache
+                .entry(cache_key)
+                .or_insert_with(|| build_mark_outline_volume(d, box_, RADIUS, CENTRE, FIT).map(Arc::new))
+                .clone()
+            else {
                 return false;
             };
+            let (vol, m_scale, cx, cy, m_key) = &*mark;
+            let (m_scale, cx, cy) = (*m_scale, *cx, *cy);
             let density =
                 (2.0f64.powf(((HEADROOM * scale) / m_scale).log2().ceil())).clamp(0.5, 8.0);
             let Some(img) = self.render_material_shape(
                 material,
-                &m_key,
-                &MaterialShape::Volume(&vol),
+                m_key,
+                &MaterialShape::Volume(vol),
                 front,
                 color,
                 color,
@@ -901,26 +915,11 @@ fn draw_rgba_rect(
     dh: f64,
     base_tf: Transform,
 ) {
-    let Some(size) = IntSize::from_wh(src_size, src_size) else {
+    if src_size == 0 {
         return;
-    };
-    let Some(src) = Pixmap::from_vec(src_rgba.to_vec(), size) else {
-        return;
-    };
+    }
     let sx = (dw / src_size as f64) as f32;
     let sy = (dh / src_size as f64) as f32;
     let img_tf = Transform::from_translate(dx as f32, dy as f32).pre_scale(sx, sy);
-    let tf = base_tf.pre_concat(img_tf);
-    dst.draw_pixmap(
-        0,
-        0,
-        src.as_ref(),
-        &PixmapPaint {
-            opacity: 1.0,
-            blend_mode: tiny_skia::BlendMode::SourceOver,
-            quality: FilterQuality::Bilinear,
-        },
-        tf,
-        None,
-    );
+    crate::blit::blit_bilinear(dst, src_rgba, src_size, base_tf.pre_concat(img_tf));
 }

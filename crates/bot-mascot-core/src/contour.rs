@@ -342,47 +342,50 @@ const UNIT: f64 = 100.0;
 const CORNER: f64 = 0.6;
 const SAG: f64 = 0.1;
 
-fn write_grid_num(k: f64) -> String {
+/// Append a hundredths-grid value as its shortest decimal text; returns whether it has a '.'.
+fn write_grid_num(d: &mut String, k: f64) -> bool {
+    use std::fmt::Write;
     let ki = k as i64;
     let a = ki.unsigned_abs();
     let whole = a / 100;
     let frac = a % 100;
-    let f_str = if frac == 0 {
-        String::new()
-    } else if frac % 10 == 0 {
-        format!(".{}", frac / 10)
-    } else if frac < 10 {
-        format!(".0{frac}")
-    } else {
-        format!(".{frac}")
-    };
-    let mut out = String::new();
     if ki < 0 {
-        out.push('-');
+        d.push('-');
     }
-    if whole != 0 || f_str.is_empty() {
-        out.push_str(&whole.to_string());
+    if whole != 0 || frac == 0 {
+        let _ = write!(d, "{whole}");
     }
-    out.push_str(&f_str);
-    out
+    if frac == 0 {
+        return false;
+    }
+    d.push('.');
+    if frac % 10 == 0 {
+        d.push(char::from(b'0' + (frac / 10) as u8));
+    } else {
+        d.push(char::from(b'0' + (frac / 10) as u8));
+        d.push(char::from(b'0' + (frac % 10) as u8));
+    }
+    true
 }
 
-fn emit_pair(d: &mut String, cmd: &mut char, last: &mut String, c: char, x: f64, y: f64) {
+/// `last` is `None` after a command letter, else whether the previous number had a '.'.
+fn emit_pair(d: &mut String, cmd: &mut char, last: &mut Option<bool>, c: char, x: f64, y: f64) {
     if c != *cmd {
         d.push(c);
         *cmd = c;
-        last.clear();
+        *last = None;
     }
     for val in [x, y] {
-        let t = write_grid_num(val);
-        if !last.is_empty()
-            && !t.starts_with('-')
-            && !(t.starts_with('.') && last.contains('.'))
+        let ki = val as i64;
+        let a = ki.unsigned_abs();
+        let starts_dot = ki >= 0 && a / 100 == 0 && a % 100 != 0;
+        if let Some(last_dot) = *last
+            && ki >= 0
+            && !(starts_dot && last_dot)
         {
             d.push(' ');
         }
-        d.push_str(&t);
-        *last = t;
+        *last = Some(write_grid_num(d, val));
     }
 }
 
@@ -390,7 +393,7 @@ pub fn loops_to_path(loops: &[Vec<Point>]) -> String {
     let tan_corner = CORNER.tan();
     let mut d = String::new();
     let mut cmd = '\0';
-    let mut last = String::new();
+    let mut last: Option<bool> = None;
 
     for lp in loops {
         let n = lp.len();
@@ -464,7 +467,7 @@ pub fn loops_to_path(loops: &[Vec<Point>]) -> String {
         }
         d.push('Z');
         cmd = 'Z';
-        last.clear();
+        last = None;
     }
     d
 }

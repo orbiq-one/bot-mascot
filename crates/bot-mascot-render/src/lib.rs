@@ -2,6 +2,8 @@
 //! - Pure-CPU 3D geometry/SDF/dye builders (`fluffy::mesh`, `fluffy::dye`, `glass::sdf`) — zero GPU deps
 //! - Optional `skia` (`tiny-skia` flat 2D rasterizer) and `gpu` (`wgpu` Metal/Vulkan/DX12/WebGPU/WebGL2)
 
+#[cfg(feature = "gpu")]
+mod blit;
 #[cfg(feature = "skia")]
 pub mod flat;
 pub mod fluffy;

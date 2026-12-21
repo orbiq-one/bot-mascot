@@ -37,7 +37,8 @@ strip = "symbols"
 
 [profile.wasm-release]
 inherits = "release"
-opt-level = "z"
+# "s" over "z": ~25% faster mesh/SDF builds in wasm for ~16 KB more gzipped.
+opt-level = "s"
 lto = true
 codegen-units = 1
 panic = "abort"

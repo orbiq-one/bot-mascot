@@ -1454,6 +1454,7 @@ class SharedWebGLRenderer {
   socketCache = new Map;
   uploadedContours = ["", ""];
   uploadedDye = "";
+  metalEyeRegions = new Float32Array(8);
   static tryCreate() {
     if (typeof document === "undefined")
       return null;
@@ -1824,7 +1825,10 @@ class SharedWebGLRenderer {
     gl.uniform2f(L.capsuleDims, 0, 0);
     gl.uniform3f(L.color, frame.colorRgb[0], frame.colorRgb[1], frame.colorRgb[2]);
     gl.uniform3f(L.ink, frame.inkRgb[0], frame.inkRgb[1], frame.inkRgb[2]);
-    gl.uniform4fv(L["eyeRegion[0]"], new Float32Array([...r0, ...r1]));
+    const regions = this.metalEyeRegions;
+    regions.set(r0, 0);
+    regions.set(r1, 4);
+    gl.uniform4fv(L["eyeRegion[0]"], regions);
     gl.uniform2fv(L["eyeSize[0]"], sizes);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_3D, geo.tex3d);
@@ -1838,13 +1842,24 @@ class SharedWebGLRenderer {
     return { cx: geo.cx, cy: geo.cy, radius: geo.radius, pixels };
   }
 }
+var overlayPaths = new Map;
+function overlayPath(d) {
+  let path = overlayPaths.get(d);
+  if (!path) {
+    if (overlayPaths.size >= 256)
+      overlayPaths.clear();
+    path = new Path2D(d);
+    overlayPaths.set(d, path);
+  }
+  return path;
+}
 function paintOverlays(ctx, shapes, color, scale) {
   for (const s of shapes) {
     const m = s.matrix;
     ctx.setTransform(scale * m[0], scale * m[1], scale * m[2], scale * m[3], scale * m[4], scale * m[5]);
     if (s.kind === "mark") {
       ctx.fillStyle = color;
-      ctx.fill(new Path2D(s.d), s.evenOdd ? "evenodd" : "nonzero");
+      ctx.fill(overlayPath(s.d), s.evenOdd ? "evenodd" : "nonzero");
     } else {
       const g = ctx.createLinearGradient(s.x1, s.y1, s.x2, s.y2);
       const n = s.stops.length;
@@ -1861,7 +1876,7 @@ function paintOverlays(ctx, shapes, color, scale) {
         ctx.closePath();
         ctx.fill();
       } else {
-        ctx.fill(new Path2D(s.d));
+        ctx.fill(overlayPath(s.d));
       }
     }
   }
@@ -1960,11 +1975,35 @@ function mountAvatar(wasm, element, initial) {
   };
   window.addEventListener("pointermove", onPointerMove, { passive: true });
   window.addEventListener("pointerleave", onPointerLeave, { passive: true });
+  let boxW = 0;
+  let boxH = 0;
+  let visible = true;
+  const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => {
+    const box = entries[entries.length - 1].contentRect;
+    boxW = box.width;
+    boxH = box.height;
+  });
+  resizeObserver?.observe(element);
+  const intersectionObserver = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((entries) => {
+    const wasVisible = visible;
+    visible = entries[entries.length - 1].isIntersecting;
+    if (visible && !wasVisible && !opts.still && !destroyed) {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(loop);
+    }
+  });
+  intersectionObserver?.observe(element);
   const renderFrame = (now) => {
     if (destroyed)
       return;
-    const rect = element.getBoundingClientRect();
-    const cssSize = Math.max(16, Math.round(Math.min(rect.width, rect.height) || 96));
+    const following = !opts.lookAt && opts.followPointer && pointer !== null;
+    let rect = null;
+    if (following || !resizeObserver || boxW === 0 && boxH === 0) {
+      rect = element.getBoundingClientRect();
+      boxW = rect.width;
+      boxH = rect.height;
+    }
+    const cssSize = Math.max(16, Math.round(Math.min(boxW, boxH) || 96));
     const dpr = window.devicePixelRatio || 1;
     const pixels = Math.min(1024, Math.max(32, Math.round(cssSize * dpr)));
     const mat = materialNameOf(opts.material);
@@ -1980,7 +2019,7 @@ function mountAvatar(wasm, element, initial) {
       hasTarget = true;
       tx = opts.lookAt.x;
       ty = opts.lookAt.y;
-    } else if (opts.followPointer && pointer) {
+    } else if (following && pointer && rect) {
       const g = wasm.pointerGaze(pointer.x, pointer.y, rect.left, rect.top, rect.width, rect.height, opts.definition.eyes.x / 100, opts.definition.eyes.y / 100);
       hasTarget = true;
       tx = g[0];
@@ -2007,6 +2046,8 @@ function mountAvatar(wasm, element, initial) {
   const loop = (now) => {
     if (destroyed)
       return;
+    if (!visible && !opts.still)
+      return;
     renderFrame(now);
     if (!opts.still) {
       rafId = requestAnimationFrame(loop);
@@ -2025,6 +2066,7 @@ function mountAvatar(wasm, element, initial) {
         cancelAnimationFrame(rafId);
         renderFrame(performance.now());
       } else if (wasStill) {
+        cancelAnimationFrame(rafId);
         rafId = requestAnimationFrame(loop);
       }
     },
@@ -2033,6 +2075,8 @@ function mountAvatar(wasm, element, initial) {
       cancelAnimationFrame(rafId);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerleave", onPointerLeave);
+      resizeObserver?.disconnect();
+      intersectionObserver?.disconnect();
       handle.free();
       element.replaceChildren();
     }

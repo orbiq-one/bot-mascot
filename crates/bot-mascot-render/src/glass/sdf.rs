@@ -118,7 +118,10 @@ fn add_glass_part(
             if around_y || k == 0 {
                 for i in 0..nxy {
                     let px = if around_y {
-                        axis + (xs[i] - axis).hypot(z)
+                        {
+                            let dx = xs[i] - axis;
+                            axis + (dx * dx + z * z).sqrt()
+                        }
                     } else {
                         xs[i]
                     };
@@ -133,7 +136,10 @@ fn add_glass_part(
                 let py = if around_y {
                     y
                 } else {
-                    axis + (y - axis).hypot(z)
+                    {
+                    let dy = y - axis;
+                    axis + (dy * dy + z * z).sqrt()
+                }
                 };
                 let fy = (py - y0) / step_xy;
                 let iy = (fy.floor() as isize).clamp(0, (nxy - 2) as isize) as usize;
@@ -234,6 +240,9 @@ fn add_glass_part(
         0.0
     };
 
+    // Per-column terms first, then z-major writes: contiguous stores instead of plane-strided ones.
+    let mut sides = vec![0.0f64; plane];
+    let mut lifts = vec![0.0f64; plane];
     for j in 0..nxy {
         let off = j * nxy;
         let dy = (y0 + j as f64 * step_xy - pcy) / phy;
@@ -248,18 +257,22 @@ fn add_glass_part(
                 let in_mask = t_in * t_in * (3.0 - 2.0 * t_in);
                 crown += max_dome * (1.0 - r2) * in_mask;
             }
-            let side = smax((rxy - sd_eff) / rxy, 0.0, opts.bevel_smooth);
-            for k in 0..nz {
-                let z = (z0 + k as f64 * step_z).abs();
-                let top = ((z - (flat_z + crown)) / rz).max(0.0);
-                let d = (1.0 - side.hypot(top)) * scale;
-                let at = off + i + k * plane;
-                field[at] = if first_part {
-                    d as f32
-                } else {
-                    smax(field[at] as f64, d, join_k) as f32
-                };
-            }
+            sides[off + i] = smax((rxy - sd_eff) / rxy, 0.0, opts.bevel_smooth);
+            lifts[off + i] = flat_z + crown;
+        }
+    }
+    let inv_rz = 1.0 / rz;
+    for k in 0..nz {
+        let z = (z0 + k as f64 * step_z).abs();
+        let layer = &mut field[k * plane..(k + 1) * plane];
+        for ((cell, &side), &lift) in layer.iter_mut().zip(&sides).zip(&lifts) {
+            let top = ((z - lift) * inv_rz).max(0.0);
+            let d = (1.0 - (side * side + top * top).sqrt()) * scale;
+            *cell = if first_part {
+                d as f32
+            } else {
+                smax(*cell as f64, d, join_k) as f32
+            };
         }
     }
 }
@@ -312,37 +325,38 @@ pub fn bake_volume_3d_with(vol: &Volume, nxy: usize, nz: usize, opts: &SdfOption
     let center_w = 1.0 - 2.0 * side_w;
     for _ in 0..opts.smooth_passes {
         // X pass
-        for k in 0..nz {
-            let ko = k * plane;
-            for j in 0..nxy {
-                let ro = ko + j * nxy;
-                for i in 0..nxy {
-                    let im = i.saturating_sub(1);
-                    let ip = (i + 1).min(nxy - 1);
-                    tmp[ro + i] =
-                        side_w * field[ro + im] + center_w * field[ro + i] + side_w * field[ro + ip];
-                }
+        for (src, dst) in field.chunks_exact(nxy).zip(tmp.chunks_exact_mut(nxy)) {
+            let last = nxy - 1;
+            dst[0] = side_w * src[0] + center_w * src[0] + side_w * src[1.min(last)];
+            for i in 1..last {
+                dst[i] = side_w * src[i - 1] + center_w * src[i] + side_w * src[i + 1];
+            }
+            if last > 0 {
+                dst[last] = side_w * src[last - 1] + center_w * src[last] + side_w * src[last];
             }
         }
         // Y pass
         for k in 0..nz {
-            let ko = k * plane;
+            let layer = &tmp[k * plane..(k + 1) * plane];
+            let out = &mut field[k * plane..(k + 1) * plane];
             for j in 0..nxy {
-                let jm = ko + j.saturating_sub(1) * nxy;
-                let j0 = ko + j * nxy;
-                let jp = ko + (j + 1).min(nxy - 1) * nxy;
+                let rm = &layer[j.saturating_sub(1) * nxy..][..nxy];
+                let r0 = &layer[j * nxy..][..nxy];
+                let rp = &layer[(j + 1).min(nxy - 1) * nxy..][..nxy];
+                let o = &mut out[j * nxy..][..nxy];
                 for i in 0..nxy {
-                    field[j0 + i] = side_w * tmp[jm + i] + center_w * tmp[j0 + i] + side_w * tmp[jp + i];
+                    o[i] = side_w * rm[i] + center_w * r0[i] + side_w * rp[i];
                 }
             }
         }
         // Z pass with symmetry at k = 1 -> k = 0 mirrors k = 2
         for k in 1..nz {
-            let km = (if k == 1 { 2 } else { k - 1 }) * plane;
-            let k0 = k * plane;
-            let kp = (k + 1).min(nz - 1) * plane;
+            let km = &field[(if k == 1 { 2 } else { k - 1 }) * plane..][..plane];
+            let k0 = &field[k * plane..][..plane];
+            let kp = &field[(k + 1).min(nz - 1) * plane..][..plane];
+            let o = &mut tmp[k * plane..][..plane];
             for p in 0..plane {
-                tmp[k0 + p] = side_w * field[km + p] + center_w * field[k0 + p] + side_w * field[kp + p];
+                o[p] = side_w * km[p] + center_w * k0[p] + side_w * kp[p];
             }
         }
         let (first, rest) = tmp.split_at_mut(2 * plane);

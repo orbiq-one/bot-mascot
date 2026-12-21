@@ -1625,6 +1625,7 @@ export class SharedWebGLRenderer {
   private socketCache = new Map<string, Uint8Array>();
   private uploadedContours: [string, string] = ['', ''];
   private uploadedDye = '';
+  private metalEyeRegions = new Float32Array(8);
 
   static tryCreate(): SharedWebGLRenderer | null {
     if (typeof document === 'undefined') return null;
@@ -2098,7 +2099,10 @@ export class SharedWebGLRenderer {
     gl.uniform2f(L.capsuleDims, 0, 0);
     gl.uniform3f(L.color, frame.colorRgb[0], frame.colorRgb[1], frame.colorRgb[2]);
     gl.uniform3f(L.ink, frame.inkRgb[0], frame.inkRgb[1], frame.inkRgb[2]);
-    gl.uniform4fv(L['eyeRegion[0]'], new Float32Array([...r0, ...r1]));
+    const regions = this.metalEyeRegions;
+    regions.set(r0, 0);
+    regions.set(r1, 4);
+    gl.uniform4fv(L['eyeRegion[0]'], regions);
     gl.uniform2fv(L['eyeSize[0]'], sizes);
 
     gl.activeTexture(gl.TEXTURE0);
@@ -2116,6 +2120,18 @@ export class SharedWebGLRenderer {
   }
 }
 
+const overlayPaths = new Map<string, Path2D>();
+
+function overlayPath(d: string): Path2D {
+  let path = overlayPaths.get(d);
+  if (!path) {
+    if (overlayPaths.size >= 256) overlayPaths.clear();
+    path = new Path2D(d);
+    overlayPaths.set(d, path);
+  }
+  return path;
+}
+
 function paintOverlays(
   ctx: CanvasRenderingContext2D,
   shapes: OverlayShapeJson[],
@@ -2127,7 +2143,7 @@ function paintOverlays(
     ctx.setTransform(scale * m[0], scale * m[1], scale * m[2], scale * m[3], scale * m[4], scale * m[5]);
     if (s.kind === 'mark') {
       ctx.fillStyle = color;
-      ctx.fill(new Path2D(s.d), s.evenOdd ? 'evenodd' : 'nonzero');
+      ctx.fill(overlayPath(s.d), s.evenOdd ? 'evenodd' : 'nonzero');
     } else {
       const g = ctx.createLinearGradient(s.x1, s.y1, s.x2, s.y2);
       const n = s.stops.length;
@@ -2144,7 +2160,7 @@ function paintOverlays(
         ctx.closePath();
         ctx.fill();
       } else {
-        ctx.fill(new Path2D(s.d));
+        ctx.fill(overlayPath(s.d));
       }
     }
   }
