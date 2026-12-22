@@ -2,12 +2,13 @@ import { fluffy } from 'open-bot-avatar/materials/fluffy';
 import { glass } from 'open-bot-avatar/materials/glass';
 import { matte } from 'open-bot-avatar/materials/matte';
 import { metal } from 'open-bot-avatar/materials/metal';
+import { soft } from 'open-bot-avatar/materials/soft';
 import type { MaterialName } from './studio/look';
 
 import { useEffect, useRef, type CSSProperties } from 'react';
 import { mountAvatar, type AvatarOptions, type MountedAvatar } from 'open-bot-avatar/dom';
 
-const materials = { flat: 'flat', fluffy, glass, matte, metal } as const;
+const materials = { flat: 'flat', fluffy, glass, matte, metal, soft } as const;
 
 export interface BotAvatarProps extends Omit<AvatarOptions, 'material'> {
   material?: MaterialName;
@@ -38,10 +39,10 @@ export function BotAvatar({ size, className, style, ...options }: BotAvatarProps
     };
   }, []);
 
-  const { definition, material, color, eyeColor, depth, state, mood, followPointer, lookAt, holdGaze, view, reducedMotion, still, label } = options;
+  const { definition, material, color, eyeColor, depth, state, mood, followPointer, lookAt, holdGaze, view, reducedMotion, still, detail, label } = options;
   useEffect(() => {
     avatar.current?.update({ ...latest.current, material: materials[latest.current.material ?? 'flat'] });
-  }, [definition, material, color, eyeColor, depth, state, mood, followPointer, lookAt, holdGaze, view, reducedMotion, still, label]);
+  }, [definition, material, color, eyeColor, depth, state, mood, followPointer, lookAt, holdGaze, view, reducedMotion, still, detail, label]);
 
   return (
     <div

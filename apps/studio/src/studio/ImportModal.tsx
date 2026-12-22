@@ -114,7 +114,11 @@ export function ImportModal({ open, onClose, onImport }: ImportModalProps) {
         </div>
 
         <div className="form">
-          <p className="lead">Paste an avatar JSON definition or drop a .json file. To generate one, copy the prompt into any LLM and paste the reply here.</p>
+          <p className="lead">Paste an avatar JSON definition or drop a .json file. To generate one, copy the prompt into any LLM and paste the reply here, or give your coding agent{" "}
+            <a href={`${import.meta.env.BASE_URL}skill.txt`} target="_blank" rel="noreferrer">
+              skill.txt
+            </a>
+            .</p>
 
           <div
             className={dragging ? "dropzone is-dragging" : "dropzone"}

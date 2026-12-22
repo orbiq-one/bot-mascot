@@ -9,7 +9,9 @@ import {
   glass,
   matte,
   metal,
+  soft,
   type AvatarDefinition,
+  type AvatarDetail,
   type AvatarMaterial,
   type AvatarMood,
   type AvatarOptions,
@@ -17,8 +19,8 @@ import {
   type MountedAvatar,
 } from '@orbiq-one/bot-mascot-wasm/mount';
 
-export { fluffy, glass, matte, metal };
-export type { AvatarDefinition, AvatarMaterial, AvatarMood, AvatarOptions, AvatarState, MountedAvatar };
+export { fluffy, glass, matte, metal, soft };
+export type { AvatarDefinition, AvatarDetail, AvatarMaterial, AvatarMood, AvatarOptions, AvatarState, MountedAvatar };
 
 export const DEFAULT_COLOR = '#ff6a1a';
 export const DEFAULT_EYE_COLOR = '#151515';
@@ -44,6 +46,7 @@ export interface RenderOptions {
   motion?: 'idle' | 'thinking' | 'happy';
   stateAge?: number;
   reducedMotion?: boolean;
+  detail?: AvatarDetail;
 }
 
 export let examples: AvatarDefinition[] = [];

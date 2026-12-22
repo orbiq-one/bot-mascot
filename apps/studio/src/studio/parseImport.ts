@@ -128,7 +128,7 @@ export function parseImport(text: string): ImportResult {
       errors,
       hints: [
         "Copy the repair prompt and send it to the same chat or any model — it includes these errors.",
-        "Keep geometry only: one body path and the eye pair. Colors and animation are applied here.",
+        "Version 1 is geometry only: one body path and the eye pair. Version 2 adds palette, features and mouth.",
       ],
       notes,
       source: json,

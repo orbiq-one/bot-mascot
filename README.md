@@ -6,9 +6,12 @@
 
 Try the interactive studio at [orbiq-one.github.io/bot-mascot](https://orbiq-one.github.io/bot-mascot/).
 
+To have a coding agent design avatars for you, give it this link: [orbiq-one.github.io/bot-mascot/skill.txt](https://orbiq-one.github.io/bot-mascot/skill.txt).
+
 ## Documentation
 
 - [Web (TypeScript / WASM)](docs/web.md) — Install with Bun, Vite setup, and `mountAvatar` usage
+- [Avatar format](docs/avatar-format.md) — The avatar JSON, including colored features and mouths (version 2)
 - [Rust](docs/rust.md) — `bot-mascot-core` and `bot-mascot-render` crates, SVG/RGBA rendering, and `wgpu` integration
 - [SwiftUI (macOS & iOS)](docs/swift.md) — `BotAvatar` view, XCFramework builds, and Xcode setup
 - [Go (macOS)](docs/go.md) — Pure-Go bindings via `purego`, AppKit demo, and app bundling

@@ -1,9 +1,9 @@
-import { resolveLook, type AvatarMood, type AvatarState } from "open-bot-avatar";
+import { resolveLook, type AvatarDefinition, type AvatarMood, type AvatarState } from "open-bot-avatar";
 import DEFAULT_COLORS from "../../../../gallery/colors.json";
 
 export type MotionPreference = "system" | "reduced" | "full";
 
-export type MaterialName = 'flat' | 'fluffy' | 'glass' | 'matte' | 'metal';
+export type MaterialName = 'flat' | 'fluffy' | 'glass' | 'matte' | 'metal' | 'soft';
 
 export interface LookState {
   /** Colors picked for avatars, by library key; an avatar not in here shows its default color. */
@@ -49,10 +49,11 @@ const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 const BRIGHT = PALETTE.filter((s) => s.name !== "White" && s.name !== "Gray").map((s) => s.value);
 
 /**
- * An avatar's own color: the one gallery/colors.json gives it (every starter and gallery avatar has
- * one), or, for one of yours, a palette color picked from its id, so it stays the same everywhere.
+ * An avatar's own color: its palette's body color, the one gallery/colors.json gives it (every
+ * starter and gallery avatar without a palette has one), or, for one of yours, a palette color picked from its id, so it stays the same everywhere.
  */
-export function defaultColor(id: string): string {
+export function defaultColor({ id, palette }: Pick<AvatarDefinition, "id" | "palette">): string {
+  if (palette?.body) return palette.body;
   const listed = (DEFAULT_COLORS as Record<string, string>)[id];
   if (listed) return listed;
   let hash = 0;
@@ -61,19 +62,19 @@ export function defaultColor(id: string): string {
 }
 
 /** The color an avatar shows: the one picked for it, or its own. */
-export function colorOf(look: Pick<LookState, "colors">, key: string, id: string): string {
-  return look.colors[key] ?? defaultColor(id);
+export function colorOf(look: Pick<LookState, "colors">, key: string, definition: AvatarDefinition): string {
+  return look.colors[key] ?? defaultColor(definition);
 }
 
 /** Pick a color for one avatar; picking its own color forgets the choice. */
-export function withColor(look: LookState, key: string, id: string, color: string): LookState {
+export function withColor(look: LookState, key: string, definition: AvatarDefinition, color: string): LookState {
   const { [key]: _, ...colors } = look.colors;
-  return { ...look, colors: color.toLowerCase() === defaultColor(id) ? colors : { ...colors, [key]: color.toLowerCase() } };
+  return { ...look, colors: color.toLowerCase() === defaultColor(definition) ? colors : { ...colors, [key]: color.toLowerCase() } };
 }
 
 /** A material by name, from a stored look or a link. */
 export function readMaterial(value: unknown): MaterialName | undefined {
-  return value === "flat" || value === "fluffy" || value === "glass" || value === "matte" || value === "metal" ? value : undefined;
+  return value === "flat" || value === "fluffy" || value === "glass" || value === "matte" || value === "metal" || value === "soft" ? value : undefined;
 }
 
 /** Revive a stored look; anything missing or invalid falls back to the default. */

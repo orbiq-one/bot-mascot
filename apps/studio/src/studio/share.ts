@@ -10,7 +10,7 @@ import { DEFAULT_LOOK, PALETTE, defaultColor, readMaterial, type LookState } fro
  *   &state=working           idle, thinking, working, waiting, blocked or done
  *   &mood=happy              neutral or happy; an older link's mood=thinking
  *                            still opens the thinking state
- *   &material=flat           flat, fluffy, glass, matte or metal
+ *   &material=flat           flat, fluffy, glass, matte, metal or soft
  *   &def=…                   a whole definition, as base64url JSON (raw JSON works too); it's
  *                            validated like an import, then added to yours and selected
  */
@@ -100,7 +100,7 @@ export function shareLink(
   if (entry.source !== "yours") params.set("avatar", entry.definition.id);
   else params.set("def", encodeDefinition(entry.definition));
   const color = look.color.toLowerCase();
-  if (color !== defaultColor(entry.definition.id)) {
+  if (color !== defaultColor(entry.definition)) {
     const swatch = PALETTE.find((c) => c.value === color);
     params.set("color", swatch ? swatch.name.toLowerCase() : color.replace(/^#/, ""));
   }

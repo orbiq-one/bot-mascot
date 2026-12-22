@@ -33,7 +33,7 @@ function fullHex(hex: string): string {
  */
 export function BotPanel({ entries, selected, look, color, onSelect, onColor, onNew }: BotPanelProps) {
   const current = color.toLowerCase();
-  const own = defaultColor(selected.definition.id);
+  const own = defaultColor(selected.definition);
   const ownName = PALETTE.find((s) => s.value === own)?.name ?? own;
   const custom = !PALETTE.some((s) => s.value === current);
   // Hovered by a mouse: gets a faint ring (touch has no hover).
@@ -72,7 +72,7 @@ export function BotPanel({ entries, selected, look, color, onSelect, onColor, on
                   onPointerLeave={() => setHovered(null)}
                 >
                   <span className="bot-thumb">
-                    <AvatarThumbnail definition={entry.definition} color={colorOf(look, entry.key, entry.definition.id)} material={look.material} />
+                    <AvatarThumbnail definition={entry.definition} color={colorOf(look, entry.key, entry.definition)} material={look.material} />
                     {ring ? <span className="bot-ring" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ring }} /> : null}
                   </span>
                 </button>

@@ -1,26 +1,19 @@
 # Bot Mascot Studio
 
-> Clean-room Rust and WebAssembly avatar engine and interactive studio (port of Open Bot Avatar). Turns a single 2D SVG silhouette into an animated, stateful bot mascot with flat, fluffy, glass, matte, and brushed-metal materials.
+> Clean-room Rust and WebAssembly avatar engine and interactive studio (port of Open Bot Avatar). Turns a single 2D SVG silhouette into an animated, stateful bot mascot with flat, fluffy, glass, matte, brushed-metal, and soft materials.
 
 Live studio: https://orbiq-one.github.io/bot-mascot/
 Source repository: https://github.com/orbiq-one/bot-mascot
 
 ## Designing a new avatar
 
-An avatar definition is a single JSON object with geometry only (no colors, styles, or animation):
+An avatar definition is a single JSON object. Version 1 is a silhouette and eyes in one color; version 2 adds a palette, colored features and a mouth:
 
 ```json
 {"version":1,"id":"slug","name":"Name","body":{"path":"M... Z"},"eyes":{"x":50,"y":46,"spacing":15,"scale":1}}
 ```
 
-Key validation rules:
-- Fixed `0 0 100 100` viewBox (keep geometry inside `8..92`; rejected outside `6..94`).
-- `body.path` uses only `M L H V C S Q T A Z`, nonzero fill rule, clockwise outlines, counter-clockwise holes. Max 16 subpaths, 400 segments, 6000 chars.
-- `eyes`: `x`, `y` is pair center; `scale` in `0.6..1.8`; `spacing >= 7 * scale`; both eyes + 1.2 margin must sit on solid fill.
-- `version` is `1`; `id` is a lowercase slug (`a-z`, `0-9`, inner `-`, 1–40 chars); `name` is <= 40 printable chars.
-
-Read the full geometry and proportion guide before generating custom avatars:
-- [Avatar geometry design prompt](https://orbiq-one.github.io/bot-mascot/prompt.md): Complete design rules, winding, eye clearance, and proportion guidelines.
+To design one, read the complete skill in a single plain-text file: https://orbiq-one.github.io/bot-mascot/skill.txt
 
 ## Opening an avatar in the studio via URL
 
@@ -28,7 +21,7 @@ You can link directly to any built-in or custom avatar in the studio using query
 
 - `?avatar=<id>` — open a starter or gallery avatar by id (e.g. `mug`, `controller`, `barbell`, `sprout`).
 - `&def=<base64url-or-json>` — load and validate a custom avatar definition JSON directly (base64url without padding, or URL-encoded JSON).
-- `&material=<name>` — `flat`, `fluffy` (default), `glass`, `matte`, or `metal`.
+- `&material=<name>` — `flat`, `fluffy` (default), `glass`, `matte`, `metal`, or `soft`.
 - `&color=<hex-or-swatch>` — 3/6-digit hex (with or without `#`) or swatch name (`white`, `brown`, `red`, `orange`, `amber`, `green`, `teal`, `blue`, `purple`, `pink`, `gray`).
 - `&state=<name>` — `idle` (default), `thinking`, `working`, `waiting`, `blocked`, or `done`.
 - `&mood=<name>` — `neutral` (default) or `happy`.
@@ -48,13 +41,13 @@ bun add github:orbiq-one/bot-mascot
 
 ```ts
 import initWasm, * as wasm from '@orbiq-one/bot-mascot';
-import { mountAvatar, fluffy, glass, matte, metal } from '@orbiq-one/bot-mascot/mount';
+import { mountAvatar, fluffy, glass, matte, metal, soft } from '@orbiq-one/bot-mascot/mount';
 
 await initWasm();
 const examples = JSON.parse(wasm.examplesJson());
 const avatar = mountAvatar(wasm, hostElement, {
   definition: examples[0],
-  material: metal, // 'flat' | fluffy | glass | matte | metal
+  material: metal, // 'flat' | fluffy | glass | matte | metal | soft
   color: '#1f7cf2',
   state: 'working',
   mood: 'happy',
@@ -82,10 +75,10 @@ Install the `bot-mascot` skill into any compatible coding agent:
 npx skills add orbiq-one/bot-mascot
 ```
 
-Or fetch it directly: https://orbiq-one.github.io/bot-mascot/SKILL.md
+Or give your agent this link, the whole skill in one plain-text file: https://orbiq-one.github.io/bot-mascot/skill.txt
 
 ## Docs
 
-- [Agent skill (`SKILL.md`)](https://orbiq-one.github.io/bot-mascot/SKILL.md): Concise instructions for designing avatars, building Studio links, and integrating the TypeScript/Rust SDKs.
-- [Avatar geometry design prompt](https://orbiq-one.github.io/bot-mascot/prompt.md): Full specification for generating valid avatar JSON definitions.
+- [Agent skill, one file](https://orbiq-one.github.io/bot-mascot/skill.txt): Designing avatars, building Studio links, and integrating the web, Rust, Swift and Go packages, with the design guide included.
+- [Design guide only](https://orbiq-one.github.io/bot-mascot/prompt.md): A prompt for any model that answers with one avatar JSON.
 - [README](https://github.com/orbiq-one/bot-mascot/blob/main/README.md): Repository layout, Rust and TypeScript/WASM usage, and build instructions.

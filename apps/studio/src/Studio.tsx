@@ -20,7 +20,10 @@ function reviveLibrary(raw: unknown): AvatarDefinition[] | undefined {
   });
 }
 
-const STARTERS: LibraryEntry[] = examples.map((definition) => ({
+/** Built-in shapes that apps still use, but that the site no longer shows. */
+const UNLISTED = new Set(["watering-can"]);
+
+const STARTERS: LibraryEntry[] = examples.filter((d) => !UNLISTED.has(d.id)).map((definition) => ({
   key: `starter:${definition.id}`,
   source: "starter",
   definition,
@@ -39,7 +42,7 @@ const GALLERY_ENTRIES: LibraryEntry[] = GALLERY.map((definition) => ({
  */
 function byColor(entries: LibraryEntry[]): LibraryEntry[] {
   const rank = (entry: LibraryEntry) => {
-    const i = PALETTE.findIndex((s) => s.value === defaultColor(entry.definition.id));
+    const i = PALETTE.findIndex((s) => s.value === defaultColor(entry.definition));
     return i < 0 ? PALETTE.length : i;
   };
   return [...entries].sort((a, b) => rank(a) - rank(b) || a.definition.name.localeCompare(b.definition.name));
@@ -77,9 +80,9 @@ export function Studio({ look, setLook }: { look: LookState; setLook: Dispatch<S
   const selected = useMemo(() => entries.find((e) => e.key === selectedKey) ?? entries[0], [entries, selectedKey]);
 
   const patchLook = useCallback((patch: Partial<LookState>) => setLook((prev) => ({ ...prev, ...patch })), [setLook]);
-  const color = selected ? colorOf(look, selected.key, selected.definition.id) : DEFAULT_COLOR;
+  const color = selected ? colorOf(look, selected.key, selected.definition) : DEFAULT_COLOR;
   const pickColor = useCallback(
-    (next: string) => selected && setLook((prev) => withColor(prev, selected.key, selected.definition.id, next)),
+    (next: string) => selected && setLook((prev) => withColor(prev, selected.key, selected.definition, next)),
     [selected, setLook],
   );
 
@@ -109,24 +112,24 @@ export function Studio({ look, setLook }: { look: LookState; setLook: Dispatch<S
     shared.current = false;
     const link = readShare(window.location.search);
     if (link.problem) console.warn(link.problem);
-    let target: { key: string; id: string } | null = null;
+    let target: Pick<LibraryEntry, "key" | "definition"> | null = null;
     if (link.definition) {
       importDefinitions([link.definition]);
-      target = { key: `yours:${link.definition.id}`, id: link.definition.id };
+      target = { key: `yours:${link.definition.id}`, definition: link.definition };
     } else if (link.avatar) {
       const id = link.avatar;
-      let key = STARTERS.find((e) => e.definition.id === id)?.key ?? (yoursDefs.some((d) => d.id === id) ? `yours:${id}` : null);
-      if (!key && findGallery(id)) key = `gallery:${id}`;
-      if (key) {
-        setSelectedKey(key);
-        target = { key, id };
-      }
+      const yours = yoursDefs.find((d) => d.id === id);
+      const listed = findGallery(id);
+      target =
+        STARTERS.find((e) => e.definition.id === id) ??
+        (yours ? { key: `yours:${id}`, definition: yours } : listed ? { key: `gallery:${id}`, definition: listed } : null);
+      if (target) setSelectedKey(target.key);
     }
     // A link's color is for its avatar; without one it has nothing to apply to.
     setLook((prev) => {
       let next = link.state || link.mood ? { ...prev, state: link.state ?? prev.state, mood: link.mood ?? prev.mood } : prev;
       if (link.material) next = { ...next, material: link.material };
-      if (link.color && target) next = withColor(next, target.key, target.id, link.color);
+      if (link.color && target) next = withColor(next, target.key, target.definition, link.color);
       return next;
     });
     if (window.location.search) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.hash);
