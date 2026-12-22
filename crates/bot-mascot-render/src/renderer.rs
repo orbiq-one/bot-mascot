@@ -1,16 +1,16 @@
-use crate::flat::{hex_to_sk_color, matrix_to_skia, paint_eye_on_pixmap, paint_ribbon_on_pixmap, svg_path_to_skia};
+use crate::flat::{hex_to_sk_color, matrix_to_skia, paint_eye_on_pixmap, paint_loops_on_pixmap, paint_ribbon_on_pixmap, svg_path_to_skia};
 use crate::fluffy::{FluffyFinish, FluffyRenderer, RenderedMaterial};
 use crate::glass::{GlassRenderer, GlassStyle};
 use crate::shape::{Capsule, MaterialShape};
 use crate::{Material, RenderedAvatar};
-use bot_mascot_core::path::{filled_area, flatten_path, parse_path, serialize_path, Bounds, Segment};
+use bot_mascot_core::path::{filled_area, flatten_path, parse_path, place_path, serialize_path, Bounds};
 use bot_mascot_core::render::{avatar_frame, mat_mul, view_basis};
 use bot_mascot_core::validate::analyze_body;
 use bot_mascot_core::{
     build_volume, AvatarBody, AvatarDefinition, AvatarEyes, AvatarFrame, Box2D, FrameShape,
-    PreparedAvatar, RenderOptions, Volume, DEFAULT_COLOR, DEFAULT_EYE_COLOR,
+    PreparedAvatar, RenderOptions, SurfacePaint, Volume, DEFAULT_COLOR, DEFAULT_EYE_COLOR,
 };
-use crate::soft::{soft_sprite, SoftMaterial, SPRITE_SIZE};
+use crate::soft::{soft_mark, soft_sprite, SoftMaterial, SPRITE_SIZE};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tiny_skia::{
@@ -104,6 +104,18 @@ impl AvatarRenderer {
         }
         self.soft_cache.insert(key, cached.clone());
         Some(cached)
+    }
+
+    /// A mark's soft sprite and the area it covers in the mark's own units.
+    fn cached_soft_mark(
+        &mut self,
+        d: &str,
+        box_: Box2D,
+        round: bool,
+        color: &str,
+    ) -> Option<(Arc<CachedSoftSprite>, Box2D)> {
+        let (placed, area) = soft_mark(d, box_, round)?;
+        Some((self.cached_soft_sprite(&placed, color)?, area))
     }
 
     /// Soft needs no GPU: the body faces front (as in open-bot-avatar) and is one cached sprite.
@@ -236,6 +248,7 @@ impl AvatarRenderer {
         color: &str,
         ink: &str,
         eyes: &[bot_mascot_core::SurfaceEye],
+        paint: Option<&SurfacePaint>,
         scale: f64,
     ) -> Option<RenderedMaterial> {
         if matches!(material, Material::Flat | Material::Soft) {
@@ -260,6 +273,7 @@ impl AvatarRenderer {
                     color,
                     ink,
                     eyes,
+                    paint,
                     scale,
                     fluffy_finish(material),
                 ))
@@ -277,6 +291,7 @@ impl AvatarRenderer {
                     color,
                     ink,
                     eyes,
+                    paint,
                     scale,
                 ))
             }
@@ -293,6 +308,7 @@ impl AvatarRenderer {
                     color,
                     ink,
                     eyes,
+                    paint,
                     scale,
                 ))
             }
@@ -358,18 +374,21 @@ impl AvatarRenderer {
         }
 
         let prepared = PreparedAvatar::new(def, options.depth)?;
+        let (volume, surface_id) = prepared.surface(options.detail);
+        let paint = prepared.paint(&frame);
         let scale = pixels as f64 / span;
         let off_x = origin_x * scale;
         let off_y = origin_y * scale;
         let coat = if frame.surface.scale > 0.001 {
             self.render_material_shape_async(
                 material,
-                prepared.id(),
-                &MaterialShape::Volume(prepared.volume()),
+                surface_id,
+                &MaterialShape::Volume(volume),
                 frame.surface.view,
                 &frame.color,
                 &frame.ink,
                 &frame.surface.eyes,
+                paint.as_ref(),
                 scale,
             )
             .await
@@ -404,6 +423,7 @@ impl AvatarRenderer {
         color: &str,
         ink: &str,
         eyes: &[bot_mascot_core::SurfaceEye],
+        paint: Option<&SurfacePaint>,
         scale: f64,
     ) -> Option<RenderedMaterial> {
         let gpu = self.gpu.as_mut()?;
@@ -423,6 +443,7 @@ impl AvatarRenderer {
                         color,
                         ink,
                         eyes,
+                        paint,
                         scale,
                         fluffy_finish(material),
                     )
@@ -443,6 +464,7 @@ impl AvatarRenderer {
                         color,
                         ink,
                         eyes,
+                        paint,
                         scale,
                     )
                     .await,
@@ -462,6 +484,7 @@ impl AvatarRenderer {
                         color,
                         ink,
                         eyes,
+                        paint,
                         scale,
                     )
                     .await,
@@ -516,16 +539,18 @@ impl AvatarRenderer {
             self.pixmap_scratch = Some(pm);
             return &self.straight_scratch;
         }
-        let body_key = prepared.id().to_string();
+        let (volume, surface_id) = prepared.surface(options.detail);
+        let paint = prepared.paint(&frame);
         let coat = if frame.surface.scale > 0.001 {
             self.render_material_shape_async(
                 material,
-                &body_key,
-                &MaterialShape::Volume(prepared.volume()),
+                surface_id,
+                &MaterialShape::Volume(volume),
                 frame.surface.view,
                 &frame.color,
                 &frame.ink,
                 &frame.surface.eyes,
+                paint.as_ref(),
                 scale,
             )
             .await
@@ -599,15 +624,18 @@ impl AvatarRenderer {
         }
 
         let prepared = PreparedAvatar::new(def, options.depth)?;
+        let (volume, surface_id) = prepared.surface(options.detail);
+        let paint = prepared.paint(&frame);
         let coat = if frame.surface.scale > 0.001 {
             self.render_material_shape(
                 material,
-                prepared.id(),
-                &MaterialShape::Volume(prepared.volume()),
+                surface_id,
+                &MaterialShape::Volume(volume),
                 frame.surface.view,
                 &frame.color,
                 &frame.ink,
                 &frame.surface.eyes,
+                paint.as_ref(),
                 scale,
             )
         } else {
@@ -725,6 +753,15 @@ impl AvatarRenderer {
                     let tf = matrix_to_skia(m, scale, off_x, off_y);
                     paint_eye_on_pixmap(&mut pixmap, mark, ink_color, tf);
                 }
+                FrameShape::Paint { matrix, loops, fill, .. } => {
+                    // The GPU materials have painted them already.
+                    if coat.is_some() {
+                        continue;
+                    }
+                    let m = mat_mul(frame.root, *matrix);
+                    let tf = matrix_to_skia(m, scale, off_x, off_y);
+                    paint_loops_on_pixmap(&mut pixmap, loops, fill, tf);
+                }
                 FrameShape::Ribbon { d, matrix, gradient, points, .. } => {
                     let m = mat_mul(frame.root, *matrix);
                     let tf = matrix_to_skia(m, scale, off_x, off_y);
@@ -747,8 +784,15 @@ impl AvatarRenderer {
         color: &str,
         tf: Transform,
     ) -> bool {
-        if matches!(material, Material::Flat | Material::Soft) {
+        if material == Material::Flat {
             return false;
+        }
+        if material == Material::Soft {
+            let Some((sprite, area)) = self.cached_soft_mark(d, box_, round, color) else {
+                return false;
+            };
+            draw_rgba_rect(pixmap, &sprite.premultiplied, sprite.size, area.x, area.y, area.w, area.h, tf);
+            return true;
         }
         const RADIUS: f64 = 12.0;
         const HEADROOM: f64 = 1.12;
@@ -779,6 +823,7 @@ impl AvatarRenderer {
                 color,
                 color,
                 &[],
+                None,
                 density,
             ) else {
                 return false;
@@ -811,6 +856,7 @@ impl AvatarRenderer {
                 color,
                 color,
                 &[],
+                None,
                 density,
             ) else {
                 return false;
@@ -840,40 +886,7 @@ fn build_mark_outline_volume(
     let segs = parse_path(d, false).ok()?;
     let cx = box_.x + box_.w / 2.0;
     let cy = box_.y + box_.h / 2.0;
-    let moved = |s: f64| -> Vec<Segment> {
-        let mx = |x: f64| centre + (x - cx) * s;
-        let my = |y: f64| centre + (y - cy) * s;
-        segs.iter()
-            .map(|seg| match *seg {
-                Segment::Z => Segment::Z,
-                Segment::M { x, y } => Segment::M { x: mx(x), y: my(y) },
-                Segment::L { x, y } => Segment::L { x: mx(x), y: my(y) },
-                Segment::C { x1, y1, x2, y2, x, y } => Segment::C {
-                    x1: mx(x1),
-                    y1: my(y1),
-                    x2: mx(x2),
-                    y2: my(y2),
-                    x: mx(x),
-                    y: my(y),
-                },
-                Segment::Q { x1, y1, x, y } => Segment::Q {
-                    x1: mx(x1),
-                    y1: my(y1),
-                    x: mx(x),
-                    y: my(y),
-                },
-                Segment::A { rx, ry, rot, large, sweep, x, y } => Segment::A {
-                    rx: rx * s,
-                    ry: ry * s,
-                    rot,
-                    large,
-                    sweep,
-                    x: mx(x),
-                    y: my(y),
-                },
-            })
-            .collect()
-    };
+    let moved = |s: f64| place_path(&segs, [cx, cy], s, [centre, centre]);
     let fit = fit_max / box_.w.max(box_.h);
     let polys = flatten_path(&moved(fit));
     let mut round = 0.0;
@@ -898,6 +911,7 @@ fn build_mark_outline_volume(
         name: "mark".into(),
         body: AvatarBody { path: key.clone() },
         eyes: AvatarEyes { x: centre, y: centre, spacing: 10.0, scale: 1.0 },
+        details: Default::default(),
     };
     let body = analyze_body(&key, false).ok()?;
     let vol = build_volume(&def, 1.0, Some(&body));

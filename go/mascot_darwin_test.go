@@ -3,6 +3,7 @@ package mascot_test
 import (
 	"bytes"
 	"image"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -33,6 +34,40 @@ func TestMaterials(t *testing.T) {
 			}
 			t.Fatal("empty frame")
 		})
+	}
+}
+
+func TestDefinition(t *testing.T) {
+	bear, err := os.ReadFile("../gallery/bear.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	render := func(opts mascot.Options) []byte {
+		t.Helper()
+		a, err := mascot.New(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer a.Close()
+		img, err := a.Render(now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img.Pix
+	}
+	for _, m := range []mascot.Material{mascot.Flat, mascot.Soft, mascot.Fluffy, mascot.Glass, mascot.Matte, mascot.Metal} {
+		t.Run(string(m), func(t *testing.T) {
+			full := render(mascot.Options{Definition: bear, Material: m, Size: 128})
+			simple := render(mascot.Options{Definition: bear, Material: m, Size: 128, Detail: mascot.Simple})
+			if bytes.Equal(full, simple) {
+				t.Fatal("features were not drawn")
+			}
+		})
+	}
+	_, err = mascot.New(mascot.Options{Definition: []byte(`{"version":2}`)})
+	if err == nil || !strings.Contains(err.Error(), "body must be an object") {
+		t.Fatalf("expected the validation error, got %v", err)
 	}
 }
 

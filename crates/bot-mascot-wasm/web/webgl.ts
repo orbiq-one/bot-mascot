@@ -34,6 +34,8 @@ export interface GlassSdfDataHandle {
   readonly bottomY: number;
   readonly radius: number;
   readonly halfDepth: number;
+  /** The field spans both sides of the body instead of mirroring the front. */
+  readonly twoSided: boolean;
   free(): void;
 }
 
@@ -56,7 +58,7 @@ export interface MaterialEyeInfo {
 }
 
 export type OverlayShapeJson =
-  | { kind: 'mark'; d: string; evenOdd: boolean; matrix: [number, number, number, number, number, number] }
+  | { kind: 'mark'; d: string; evenOdd: boolean; matrix: [number, number, number, number, number, number]; capsule?: [number, number] }
   | {
       kind: 'ribbon';
       d: string;
@@ -79,6 +81,12 @@ export interface MaterialFramePayload {
   view: [number, number, number, number, number, number, number, number, number];
   surfaceScale: number;
   eyes: MaterialEyeInfo[];
+  /** Names the features and mouth to project onto the front; absent when there are none. */
+  paintKey?: string;
+  /** x, y, half width, sag, opening and lip radius of the mouth. */
+  mouth?: [number, number, number, number, number, number];
+  /** Draw a state mark of this radius and half height around the origin instead of the body. */
+  capsule?: { radius: number; halfHeight: number };
   backShapes: OverlayShapeJson[];
   frontShapes: OverlayShapeJson[];
 }
@@ -87,6 +95,8 @@ export interface WasmMaterialSource {
   buildFluffyMesh(cell: number): FluffyMeshDataHandle;
   bakeGlassSdf(hiRes: boolean): GlassSdfDataHandle;
   bakeMetalSdf(hiRes: boolean): GlassSdfDataHandle;
+  /** The drawing behind the last frame's `paintKey`: `[side, color, path][]`, bottom first; side 0 is the front. */
+  paintLayersJson(): string;
 }
 
 const SOCKET_TILE = 96;
@@ -94,6 +104,9 @@ const SOCKET_PAD = 3.8;
 const SOCKET_RISE = 0.8;
 const MIN_PIXELS = 32;
 const MAX_PIXELS = 1024;
+/** Edge of each half of the paint map in pixels; front and back both cover the 0 0 100 100 viewBox. */
+const PAINT_SIZE = 512;
+const MAX_PAINT_MAPS = 16;
 const ROOT_PASSES = 4;
 
 interface FluffyDetail {
@@ -351,6 +364,8 @@ uniform int u_pass;
 uniform vec4 u_eyeRegion0;
 uniform vec4 u_eyeRegion1;
 uniform vec4 u_eyeSize;
+uniform vec4 u_mouth;     // middle of the corners, half width (0 = no mouth), sag of the upper lip
+uniform vec2 u_mouthOpen; // opening below it, lip radius
 uniform sampler2D u_eyeField;
 
 out vec3 v_p;
@@ -362,11 +377,24 @@ out float v_tip;
 out float v_variation;
 out float v_across;
 out float v_pocketDepth;
+out vec3 v_root;
 
 const int BODY = 0;
 const int SHELL = 1;
 const int STRAND = 2;
 const float FAR = 3.8;
+
+// Roughly how far a point on the front is from the mouth's edge, viewBox units.
+float mouthDistance(vec3 p) {
+  if (u_mouth.z <= 0.0 || p.z <= 0.0) return FAR;
+  vec2 q = p.xy - u_mouth.xy;
+  float t = clamp(q.x / u_mouth.z, -1.0, 1.0);
+  float upper = u_mouth.w * (1.0 - t * t);
+  float lower = upper + u_mouthOpen.x * (1.0 - t * t * t * t);
+  float dy = max(max(upper - q.y, q.y - lower), 0.0);
+  float dx = max(abs(q.x) - u_mouth.z, 0.0);
+  return length(vec2(dx, dy)) - u_mouthOpen.y;
+}
 
 struct SocketRes { float d; vec2 uv; vec3 local; };
 
@@ -419,7 +447,8 @@ void main() {
   float floorDepth = 1.0 - smoothstep(-0.15, 1.65, d);
   p.z += seat * (0.56 * cap - 0.98 * floorDepth);
 
-  float loft = mix(0.07, 1.0, smoothstep(0.75, 3.7, d));
+  float loft = mix(0.07, 1.0, smoothstep(0.75, 3.7, d))
+             * mix(0.10, 1.0, smoothstep(-0.2, 3.4, mouthDistance(a_position)));
   float lip = smoothstep(-0.10, 1.0, d) * (1.0 - smoothstep(1.0, 2.85, d));
   if (u_pass == BODY) {
     p.z += seat * 0.15 * lip;
@@ -472,6 +501,7 @@ void main() {
   v_v = a_normal;
   v_pilePos = pilePosition;
   v_lean = lean;
+  v_root = a_position;
   v_tip = tip;
   v_variation = variation;
   v_across = across;
@@ -499,6 +529,8 @@ uniform sampler2D u_pileTex;
 uniform sampler2D u_eyeField;
 uniform sampler3D u_brushedPile;
 uniform sampler2D u_dyeRamp;
+uniform sampler2D u_paintMap;
+uniform float u_paintLod; // -1 = no paint
 
 in vec3 v_p;
 in vec3 v_n;
@@ -509,6 +541,7 @@ in float v_tip;
 in float v_variation;
 in float v_across;
 in float v_pocketDepth;
+in vec3 v_root;
 
 out vec4 fragColor;
 
@@ -526,6 +559,25 @@ vec3 matteSurface(vec3 color, vec3 n, vec3 light, float d) {
   vec3 lit = color * (0.66 + 0.40 * wrap * wrap + 0.05 * sky);
   lit = mix(lit * lit, lit, 0.55 + 0.45 * wrap);
   return lit * (1.0 - 0.22 * (1.0 - smoothstep(-0.1, 1.7, d)));
+}
+
+// Features and mouth, projected along z (premultiplied sRGB): the map's left half onto the front, its
+// right half, which has only the parts colored as a whole, onto the back.
+vec4 surfacePaint(vec3 p) {
+  if (u_paintLod < 0.0) return vec4(0.0);
+  vec2 uv = vec2(clamp(p.x, 1.0, 99.0) / 200.0, p.y / 100.0);
+  vec4 front = textureLod(u_paintMap, uv, u_paintLod);
+  vec4 back = textureLod(u_paintMap, uv + vec2(0.5, 0.0), u_paintLod);
+  return mix(back, front, smoothstep(0.0, 0.6, p.z));
+}
+
+vec3 dyedFur(vec3 color, float diffuseLevel, float fiberLight, float pileFill) {
+  float value = max(color.r, max(color.g, color.b));
+  vec3 dye = color / max(value, 0.001);
+  float weakest = min(dye.r, min(dye.g, dye.b));
+  vec3 scatter = (1.0 - dye) * (0.09 + 0.91 * (dye - weakest)) * clamp(1.85 * fiberLight, 0.0, 1.0);
+  float brightness = clamp(value * diffuseLevel + (0.35 + 0.65 * value) * fiberLight, 0.0, 1.0);
+  return (dye + scatter) * brightness * pileFill;
 }
 
 struct SocketRes { float d; vec2 uv; vec3 local; };
@@ -583,6 +635,9 @@ float brushedHeight(vec3 pilePos, vec3 lean, int fewerReads) {
 }
 
 void main() {
+  // A hair takes the color its root grows from.
+  vec4 paint = surfacePaint(v_root);
+  vec3 color = mix(u_color, paint.rgb / max(paint.a, 0.001), paint.a);
   vec3 n = normalize(v_n);
   vec3 vn = normalize(v_v);
   vec3 light = normalize(vec3(-0.52, -0.83, 0.62));
@@ -656,15 +711,13 @@ void main() {
   vec4 ramp = textureLod(u_dyeRamp, vec2(exposure / DYE_RAMP_RANGE, 0.5), 0.0);
   vec3 base = ramp.rgb;
   if (ramp.a > 0.0) {
-    float value = max(u_color.r, max(u_color.g, u_color.b));
-    vec3 dye = u_color / max(value, 0.001);
-    float weakest = min(dye.r, min(dye.g, dye.b));
-    vec3 scatter = (1.0 - dye) * (0.09 + 0.91 * (dye - weakest)) * clamp(1.85 * fiberLight, 0.0, 1.0);
-    float brightness = clamp(value * diffuseLevel + (0.35 + 0.65 * value) * fiberLight, 0.0, 1.0);
-    base = mix(base, (dye + scatter) * brightness * pileFill, ramp.a);
+    base = mix(base, dyedFur(u_color, diffuseLevel, fiberLight, pileFill), ramp.a);
+  }
+  if (paint.a > 0.002) {
+    base = mix(base, dyedFur(paint.rgb / paint.a, diffuseLevel, fiberLight, pileFill), paint.a);
   }
 
-  if (u_finish == FINISH_MATTE) base = matteSurface(u_color, n, light, d);
+  if (u_finish == FINISH_MATTE) base = matteSurface(color, n, light, d);
 
   if (u_pass == BODY && d < 3.7) {
     vec2 curve = local.xy * 0.94;
@@ -678,8 +731,8 @@ void main() {
     float sideLight = 0.13 * exp(-dot(fill, fill));
     float coatBounce = 0.003 + 0.018 * pow(1.0 - clamp(beadNormal.z, 0.0, 1.0), 1.6);
     float inkValue = max(u_ink.r, max(u_ink.g, u_ink.b));
-    vec3 bead = u_ink * sqrt(inkValue) * (0.40 + 0.24 * beadNormal.z + 0.24 * inkValue) + u_color * coatBounce;
-    vec3 reflection = mix(vec3(1.0), u_color, 0.28) * stripLight + mix(vec3(1.0), u_color, 0.72) * sideLight;
+    vec3 bead = u_ink * sqrt(inkValue) * (0.40 + 0.24 * beadNormal.z + 0.24 * inkValue) + color * coatBounce;
+    vec3 reflection = mix(vec3(1.0), color, 0.28) * stripLight + mix(vec3(1.0), color, 0.72) * sideLight;
     bead += reflection * smoothstep(-0.12, 0.55, -d);
     base = mix(bead, base, smoothstep(-aa * 0.5, aa * 0.5, d));
   }
@@ -720,6 +773,10 @@ uniform vec3 ink;                    // eye ink sRGB color (0..1)
 uniform vec4 eyeRegion[2];           // face-plane center, square span, max host depth
 uniform vec2 eyeSize[2];
 
+uniform highp sampler2D paintMap;    // features and mouth from the front, premultiplied sRGB
+uniform float paintLod;              // its mip level, -1 = no paint
+uniform int twoSided;                // 1 when the field spans both sides instead of mirroring the front
+
 const float FAR = 3.8;
 
 // Exact 3D Signed Distance (negative inside, positive outside) directly from Volume.parts.
@@ -729,7 +786,7 @@ float mapSDF(vec3 p) {
     q.y -= clamp(q.y, -capsuleDims.y, capsuleDims.y);
     return length(q) - capsuleDims.x;
   }
-  vec3 q = vec3(p.x, p.y, abs(p.z));
+  vec3 q = vec3(p.x, p.y, twoSided == 1 ? p.z : abs(p.z));
   vec3 boxMax = boxMin + boxSpan;
   vec3 cl = clamp(q, boxMin, boxMax);
   vec3 outVec = q - cl;
@@ -744,6 +801,14 @@ float mapSDF(vec3 p) {
     return max(-sdInsidePos, 0.0) + outDist;
   }
   return -sdInsidePos;
+}
+
+vec4 surfacePaint(vec3 p) {
+  if (paintLod < 0.0) return vec4(0.0);
+  vec2 uv = vec2(clamp(p.x, 1.0, 99.0) / 200.0, p.y / 100.0);
+  vec4 front = textureLod(paintMap, uv, paintLod);
+  vec4 back = textureLod(paintMap, uv + vec2(0.5, 0.0), paintLod);
+  return mix(back, front, smoothstep(0.0, 0.6, p.z));
 }
 
 vec3 calcNormalStride(vec3 p, float mult) {
@@ -996,7 +1061,7 @@ vec3 metalF0Of(vec3 srgb) {
 }
 
 // Trace one ray onto the exact 3D Volume SDF + 1-bounce self-reflection + countersunk eyes.
-vec4 traceRay(vec2 screenXY, mat3 invView, vec3 F0, float brushFade) {
+vec4 traceRay(vec2 screenXY, mat3 invView, vec3 bodyF0, float brushFade) {
   vec3 rdS = vec3(0.0, 0.0, -1.0);
   vec3 roS = vec3(screenXY, radius * 1.25);
   vec3 ro = pivot + invView * roS;
@@ -1047,6 +1112,14 @@ vec4 traceRay(vec2 screenXY, mat3 invView, vec3 F0, float brushFade) {
   vec3 p1 = ro + rd * t;
   vec3 n1 = calcNormal(p1);
   float ao = calcAO(p1, n1);
+  vec4 paint = surfacePaint(p1);
+  vec3 F0 = bodyF0;
+  if (paint.a > 0.002) {
+    // Bare metal is never dark; a dark feature is blackened, or nose and mouth would not read.
+    vec3 c = paint.rgb / paint.a;
+    float blackened = mix(0.16, 1.0, smoothstep(0.05, 0.50, max(c.r, max(c.g, c.b))));
+    F0 = mix(bodyF0, metalF0Of(c) * blackened, paint.a);
+  }
 
   // Subtle horizontal brushed-metal normal perturbation (fades smoothly at small sizes to prevent shimmer).
   float brush = brushGrain(p1);
@@ -1227,6 +1300,10 @@ uniform vec4 u_eyeRegion1;
 uniform vec4 u_eyeSize;
 uniform sampler3D u_volumeField;
 uniform sampler2D u_eyeField;
+uniform sampler2D u_paintMap; // features and mouth from the front, premultiplied sRGB
+uniform float u_paintLod;     // its mip level, -1 = no paint
+uniform vec2 u_capsule;       // radius and half stem of a state mark; radius 0 = the baked body
+uniform int u_twoSided;       // 1 when the field spans both sides instead of mirroring the front
 
 in vec2 v_ndc;
 out vec4 fragColor;
@@ -1236,7 +1313,12 @@ const float IOR = 1.50;
 const float F0 = 0.04;
 
 float mapSdf(vec3 p) {
-  vec3 q = vec3(p.x, p.y, abs(p.z));
+  if (u_capsule.x > 0.0) {
+    vec3 c = p - u_pivot;
+    c.y -= clamp(c.y, -u_capsule.y, u_capsule.y);
+    return length(c) - u_capsule.x;
+  }
+  vec3 q = vec3(p.x, p.y, u_twoSided == 1 ? p.z : abs(p.z));
   vec3 boxMax = u_boxMin + u_boxSpan;
   vec3 cl = clamp(q, u_boxMin, boxMax);
   float outDist = length(q - cl);
@@ -1250,7 +1332,20 @@ float mapSdf(vec3 p) {
   return -sdInsidePos;
 }
 
+vec4 surfacePaint(vec3 p) {
+  if (u_paintLod < 0.0) return vec4(0.0);
+  vec2 uv = vec2(clamp(p.x, 1.0, 99.0) / 200.0, p.y / 100.0);
+  vec4 front = textureLod(u_paintMap, uv, u_paintLod);
+  vec4 back = textureLod(u_paintMap, uv + vec2(0.5, 0.0), u_paintLod);
+  return mix(back, front, smoothstep(0.0, 0.6, p.z));
+}
+
 vec3 calcNormalStride(vec3 p, float mult) {
+  if (u_capsule.x > 0.0) {
+    vec3 c = p - u_pivot;
+    c.y -= clamp(c.y, -u_capsule.y, u_capsule.y);
+    return normalize(c);
+  }
   float hx = u_voxelStep.x * mult;
   float hz = u_voxelStep.y * mult;
   vec3 g = vec3(
@@ -1429,7 +1524,8 @@ vec4 traceRay(vec2 screenXy, mat3 invView, vec3 jewelTint, vec3 absorbSigma) {
   }
 
   vec3 reflDirS = reflect(rdS, n1S);
-  vec3 accum = sampleOuterStudio(reflDirS, jewelTint) * f1;
+  vec3 extRefl = sampleOuterStudio(reflDirS, jewelTint);
+  vec3 accum = extRefl * f1;
 
   vec3 rayPos = p1 - n1 * 0.05;
   vec3 rayDir = refract(rd, n1, 1.0 / IOR);
@@ -1526,6 +1622,15 @@ vec4 traceRay(vec2 screenXy, mat3 invView, vec3 jewelTint, vec3 absorbSigma) {
     0.98
   );
 
+  // Features are enamel on the glass: opaque and softly lit, under the same reflections.
+  vec4 paint = surfacePaint(p1);
+  if (paint.a > 0.002) {
+    float lit = 0.62 + 0.38 * clamp(dot(n1S, normalize(vec3(-0.40, -0.65, 0.65))), 0.0, 1.0);
+    vec3 enamel = pow(paint.rgb / paint.a, vec3(2.2)) * lit;
+    col = mix(col, enamel + min(extRefl * f1, vec3(0.6)), paint.a);
+    alpha = mix(alpha, 1.0, paint.a);
+  }
+
   if (eyeMask > 0.001) {
     float ePeak = max(eyeColor.r, max(eyeColor.g, eyeColor.b));
     vec3 eMapped = ePeak > 0.0001 ? eyeColor * ((ePeak / (1.0 + ePeak * 0.4)) / ePeak) : vec3(0.0);
@@ -1600,7 +1705,28 @@ interface CachedGlassGeo {
   bottomY: number;
   radius: number;
   halfDepth: number;
+  twoSided: boolean;
+  /** Radius and half stem of a state mark, which is drawn without a baked field; else zeros. */
+  capsule: [number, number];
 }
+
+export type GpuMaterial = 'fluffy' | 'glass' | 'matte' | 'metal';
+
+/** What the GPU materials need from the WASM module besides an avatar. */
+export interface MaterialBindings {
+  dyeRampRgba(colorHex: string): Uint8Array;
+  buildCapsuleMesh(radius: number, halfHeight: number, cell: number): FluffyMeshDataHandle;
+}
+
+/** A state mark drawn once in its material; `radius` is half its side for a mark 1 unit wide. */
+interface MarkSprite {
+  canvas: HTMLCanvasElement;
+  radius: number;
+}
+
+/** Marks are drawn as capsules of this radius: the size the materials' fur and bevels are made for. */
+const MARK_RADIUS = 12;
+const MAX_MARKS = 32;
 
 export class SharedWebGLRenderer {
   readonly canvas: HTMLCanvasElement;
@@ -1625,6 +1751,10 @@ export class SharedWebGLRenderer {
   private socketCache = new Map<string, Uint8Array>();
   private uploadedContours: [string, string] = ['', ''];
   private uploadedDye = '';
+  private noField: WebGLTexture | null = null;
+  private marks = new Map<string, MarkSprite>();
+  private paintMaps = new Map<string, WebGLTexture>();
+  private paintCanvas: HTMLCanvasElement | null = null;
   private metalEyeRegions = new Float32Array(8);
 
   static tryCreate(): SharedWebGLRenderer | null {
@@ -1656,7 +1786,7 @@ export class SharedWebGLRenderer {
     this.metalProg = linkProgram(gl, METAL_VS, METAL_FS);
     const uMetal = (name: string) => gl.getUniformLocation(this.metalProg, name);
     this.metalLocs = Object.fromEntries(
-      ['view', 'boxMin', 'boxSpan', 'voxelStep', 'pivot', 'radius', 'pixelSize', 'isCapsule', 'capsuleDims', 'color', 'ink', 'eyeRegion[0]', 'eyeSize[0]', 'volumeField', 'eyeField'].map((n) => [n, uMetal(n)]),
+      ['view', 'boxMin', 'boxSpan', 'voxelStep', 'pivot', 'radius', 'pixelSize', 'isCapsule', 'capsuleDims', 'color', 'ink', 'eyeRegion[0]', 'eyeSize[0]', 'volumeField', 'eyeField', 'paintMap', 'paintLod', 'twoSided'].map((n) => [n, uMetal(n)]),
     );
 
     const uFluffy = (name: string) => gl.getUniformLocation(this.fluffyProg, name);
@@ -1679,6 +1809,10 @@ export class SharedWebGLRenderer {
       u_eyeField: uFluffy('u_eyeField'),
       u_brushedPile: uFluffy('u_brushedPile'),
       u_dyeRamp: uFluffy('u_dyeRamp'),
+      u_paintMap: uFluffy('u_paintMap'),
+      u_paintLod: uFluffy('u_paintLod'),
+      u_mouth: uFluffy('u_mouth'),
+      u_mouthOpen: uFluffy('u_mouthOpen'),
     };
 
     const uGlass = (name: string) => gl.getUniformLocation(this.glassProg, name);
@@ -1699,6 +1833,10 @@ export class SharedWebGLRenderer {
       u_eyeSize: uGlass('u_eyeSize'),
       u_volumeField: uGlass('u_volumeField'),
       u_eyeField: uGlass('u_eyeField'),
+      u_paintMap: uGlass('u_paintMap'),
+      u_paintLod: uGlass('u_paintLod'),
+      u_twoSided: uGlass('u_twoSided'),
+      u_capsule: uGlass('u_capsule'),
     };
 
     // 128x128 fiber tile with GPU mipmaps
@@ -1751,6 +1889,62 @@ export class SharedWebGLRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  }
+
+  /** Bind a frame's features and mouth to a texture unit; the mip level to read, or -1 without any. */
+  private bindPaint(
+    source: WasmMaterialSource,
+    frame: MaterialFramePayload,
+    unit: number,
+    sampler: WebGLUniformLocation | null,
+    unitsPerPixel: number,
+  ): number {
+    const gl = this.gl;
+    // Always its own unit: samplers of different types may not share one, even unused.
+    gl.uniform1i(sampler, unit);
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    if (!frame.paintKey) {
+      gl.bindTexture(gl.TEXTURE_2D, this.dyeTex);
+      return -1;
+    }
+    let tex = this.paintMaps.get(frame.paintKey);
+    if (tex) {
+      // Keep the most recently used maps.
+      this.paintMaps.delete(frame.paintKey);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+    } else {
+      if (this.paintMaps.size >= MAX_PAINT_MAPS) {
+        const [oldest, stale] = this.paintMaps.entries().next().value!;
+        gl.deleteTexture(stale);
+        this.paintMaps.delete(oldest);
+      }
+      tex = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.drawPaint(source.paintLayersJson()));
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    }
+    this.paintMaps.set(frame.paintKey, tex);
+    return Math.max(0, Math.log2((unitsPerPixel * PAINT_SIZE) / 100));
+  }
+
+  private drawPaint(layersJson: string): HTMLCanvasElement {
+    const canvas = (this.paintCanvas ??= document.createElement('canvas'));
+    canvas.width = 2 * PAINT_SIZE; // Also clears it.
+    canvas.height = PAINT_SIZE;
+    const ctx = canvas.getContext('2d')!;
+    const scale = PAINT_SIZE / 100;
+    for (const [side, fill, d] of JSON.parse(layersJson) as [number, string, string][]) {
+      ctx.setTransform(scale, 0, 0, scale, side * PAINT_SIZE, 0);
+      ctx.fillStyle = fill;
+      ctx.fill(new Path2D(d));
+    }
+    return canvas;
   }
 
   private uploadEyes(eyes: MaterialEyeInfo[]): {
@@ -1867,6 +2061,112 @@ export class SharedWebGLRenderer {
     return geo;
   }
 
+  /** A capsule's distance is computed in the shader, so there is nothing to bake. */
+  private capsuleGeo({ radius: r, halfHeight }: { radius: number; halfHeight: number }): CachedGlassGeo {
+    if (!this.noField) {
+      const gl = this.gl;
+      this.noField = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_3D, this.noField);
+      gl.texImage3D(gl.TEXTURE_3D, 0, gl.R16F, 1, 1, 1, 0, gl.RED, gl.HALF_FLOAT, new Uint16Array(1));
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    }
+    return {
+      tex3d: this.noField,
+      boxMin: [0, 0, 0],
+      boxSpan: [1, 1, 1],
+      voxelStep: [1, 1],
+      cx: 0,
+      cy: 0,
+      bottomY: halfHeight,
+      radius: Math.ceil(Math.hypot(r, halfHeight, r) + 4),
+      halfDepth: r,
+      twoSided: false,
+      capsule: [r, Math.max(0, halfHeight - r)],
+    };
+  }
+
+  /** Draw an avatar, or the capsule a frame asks for, in one of the GPU materials. */
+  render(
+    material: GpuMaterial,
+    source: WasmMaterialSource,
+    wasm: MaterialBindings,
+    frame: MaterialFramePayload,
+    scale: number,
+  ): { cx: number; cy: number; radius: number; pixels: number } {
+    if (material === 'metal') return this.renderMetal(source, frame, scale);
+    if (material === 'glass') return this.renderGlass(source, frame, scale);
+    return this.renderFluffy(source, wasm.dyeRampRgba, frame, scale, material);
+  }
+
+  /** A dot or bar in the avatar's material. Marks face front, so one drawing serves every frame. */
+  private markSprite(
+    material: GpuMaterial,
+    source: WasmMaterialSource,
+    wasm: MaterialBindings,
+    body: MaterialFramePayload,
+    [w, h]: [number, number],
+    scale: number,
+  ): MarkSprite {
+    const aspect = Math.round((1000 * h) / w) / 1000;
+    const unit = w / (2 * MARK_RADIUS);
+    // Powers of two, with headroom for the hop's stretch: a resize doesn't redraw at every step.
+    const density = Math.min(8, Math.max(0.5, 2 ** Math.ceil(Math.log2(1.12 * scale * unit))));
+    const key = `${material}|${body.color}|${aspect}|${density}`;
+    const hit = this.marks.get(key);
+    if (hit) return hit;
+
+    const capsule = { radius: MARK_RADIUS, halfHeight: MARK_RADIUS * aspect };
+    const coat = this.render(
+      material,
+      // Glass and metal bake nothing for a capsule; only the mesh is asked for.
+      {
+        buildFluffyMesh: (cell) => wasm.buildCapsuleMesh(capsule.radius, capsule.halfHeight, cell),
+        bakeGlassSdf: (hiRes) => source.bakeGlassSdf(hiRes),
+        bakeMetalSdf: (hiRes) => source.bakeMetalSdf(hiRes),
+        paintLayersJson: () => '[]',
+      },
+      wasm,
+      {
+        ...body,
+        shapeKey: `capsule|${aspect}`,
+        ink: body.color,
+        inkRgb: body.colorRgb,
+        view: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        eyes: [],
+        paintKey: undefined,
+        mouth: undefined,
+        capsule,
+      },
+      density,
+    );
+    const canvas = document.createElement('canvas');
+    canvas.width = coat.pixels;
+    canvas.height = coat.pixels;
+    canvas.getContext('2d')?.drawImage(this.canvas, 0, 0);
+    if (this.marks.size >= MAX_MARKS) this.marks.clear();
+    const sprite = { canvas, radius: coat.radius / (2 * MARK_RADIUS) };
+    this.marks.set(key, sprite);
+    return sprite;
+  }
+
+  /** Paint a mark under the context's transform; false when it isn't a dot or bar. */
+  paintMark(
+    ctx: CanvasRenderingContext2D,
+    mark: Extract<OverlayShapeJson, { kind: 'mark' }>,
+    material: GpuMaterial,
+    source: WasmMaterialSource,
+    wasm: MaterialBindings,
+    body: MaterialFramePayload,
+    scale: number,
+  ): boolean {
+    if (!mark.capsule) return false;
+    const sprite = this.markSprite(material, source, wasm, body, mark.capsule, scale);
+    const r = sprite.radius * mark.capsule[0];
+    ctx.drawImage(sprite.canvas, -r, -r, 2 * r, 2 * r);
+    return true;
+  }
+
   private ensureGlassGeo(source: WasmMaterialSource, shapeKey: string, hiRes: boolean, metal = false): CachedGlassGeo {
     const key = `${shapeKey}|${hiRes ? 'hi' : 'lo'}`;
     const cache = metal ? this.metalCache : this.glassCache;
@@ -1909,13 +2209,15 @@ export class SharedWebGLRenderer {
       bottomY: data.bottomY,
       radius: data.radius,
       halfDepth: data.halfDepth,
+      twoSided: data.twoSided,
+      capsule: [0, 0],
     };
     data.free();
     cache.set(key, geo);
     return geo;
   }
 
-  renderFluffy(
+  private renderFluffy(
     source: WasmMaterialSource,
     dyeRampFn: (hex: string) => Uint8Array,
     frame: MaterialFramePayload,
@@ -1979,6 +2281,11 @@ export class SharedWebGLRenderer {
     gl.bindTexture(gl.TEXTURE_2D, this.dyeTex);
     gl.uniform1i(L.u_dyeRamp, 3);
 
+    gl.uniform1f(L.u_paintLod, this.bindPaint(source, frame, 4, L.u_paintMap, (2 * geo.radius) / pixels));
+    const [mx, my, half, sag, open, lip] = frame.mouth ?? [0, 0, 0, 0, 0, 0];
+    gl.uniform4f(L.u_mouth, mx, my, half, sag);
+    gl.uniform2f(L.u_mouthOpen, open, lip);
+
     // 1. Body pass
     gl.bindVertexArray(geo.meshVao);
     gl.uniform1i(L.u_pass, 0);
@@ -2012,13 +2319,13 @@ export class SharedWebGLRenderer {
     return { cx: geo.cx, cy: geo.cy, radius: geo.radius, pixels };
   }
 
-  renderGlass(
+  private renderGlass(
     source: WasmMaterialSource,
     frame: MaterialFramePayload,
     scale: number,
   ): { cx: number; cy: number; radius: number; pixels: number } {
     const gl = this.gl;
-    const geo = this.ensureGlassGeo(source, frame.shapeKey, scale >= 1.4);
+    const geo = frame.capsule ? this.capsuleGeo(frame.capsule) : this.ensureGlassGeo(source, frame.shapeKey, scale >= 1.4);
     const pixels = Math.max(MIN_PIXELS, Math.min(MAX_PIXELS, Math.ceil(2 * geo.radius * scale)));
     if (this.canvas.width !== pixels || this.canvas.height !== pixels) {
       this.canvas.width = pixels;
@@ -2058,6 +2365,10 @@ export class SharedWebGLRenderer {
     gl.bindTexture(gl.TEXTURE_2D, this.eyeTex);
     gl.uniform1i(L.u_eyeField, 1);
 
+    gl.uniform1i(L.u_twoSided, geo.twoSided ? 1 : 0);
+    gl.uniform2fv(L.u_capsule, geo.capsule);
+    gl.uniform1f(L.u_paintLod, this.bindPaint(source, frame, 2, L.u_paintMap, (2 * geo.radius) / pixels));
+
     gl.bindVertexArray(this.glassVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
@@ -2065,13 +2376,13 @@ export class SharedWebGLRenderer {
     return { cx: geo.cx, cy: geo.cy, radius: geo.radius, pixels };
   }
 
-  renderMetal(
+  private renderMetal(
     source: WasmMaterialSource,
     frame: MaterialFramePayload,
     scale: number,
   ): { cx: number; cy: number; radius: number; pixels: number } {
     const gl = this.gl;
-    const geo = this.ensureGlassGeo(source, frame.shapeKey, scale >= 1.4, true);
+    const geo = frame.capsule ? this.capsuleGeo(frame.capsule) : this.ensureGlassGeo(source, frame.shapeKey, scale >= 1.4, true);
     const pixels = Math.max(MIN_PIXELS, Math.min(MAX_PIXELS, Math.ceil(2 * geo.radius * scale)));
     if (this.canvas.width !== pixels || this.canvas.height !== pixels) {
       this.canvas.width = pixels;
@@ -2095,8 +2406,8 @@ export class SharedWebGLRenderer {
     gl.uniform3f(L.pivot, geo.cx, geo.cy, 0);
     gl.uniform1f(L.radius, geo.radius);
     gl.uniform1f(L.pixelSize, (2 * geo.radius) / pixels);
-    gl.uniform1i(L.isCapsule, 0);
-    gl.uniform2f(L.capsuleDims, 0, 0);
+    gl.uniform1i(L.isCapsule, geo.capsule[0] > 0 ? 1 : 0);
+    gl.uniform2fv(L.capsuleDims, geo.capsule);
     gl.uniform3f(L.color, frame.colorRgb[0], frame.colorRgb[1], frame.colorRgb[2]);
     gl.uniform3f(L.ink, frame.inkRgb[0], frame.inkRgb[1], frame.inkRgb[2]);
     const regions = this.metalEyeRegions;
@@ -2111,6 +2422,8 @@ export class SharedWebGLRenderer {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.eyeTex);
     gl.uniform1i(L.eyeField, 1);
+    gl.uniform1i(L.twoSided, geo.twoSided ? 1 : 0);
+    gl.uniform1f(L.paintLod, this.bindPaint(source, frame, 2, L.paintMap, (2 * geo.radius) / pixels));
 
     gl.bindVertexArray(this.glassVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -2137,11 +2450,13 @@ function paintOverlays(
   shapes: OverlayShapeJson[],
   color: string,
   scale: number,
+  paintMark: (mark: Extract<OverlayShapeJson, { kind: 'mark' }>) => boolean,
 ): void {
   for (const s of shapes) {
     const m = s.matrix;
     ctx.setTransform(scale * m[0], scale * m[1], scale * m[2], scale * m[3], scale * m[4], scale * m[5]);
     if (s.kind === 'mark') {
+      if (paintMark(s)) continue;
       ctx.fillStyle = color;
       ctx.fill(overlayPath(s.d), s.evenOdd ? 'evenodd' : 'nonzero');
     } else {
@@ -2166,11 +2481,14 @@ function paintOverlays(
   }
 }
 
-export function compositeMaterialToCanvas(
+/** Draw a frame in a GPU material: the body, and whatever goes behind and in front of it. */
+export function paintMaterialFrame(
   glRenderer: SharedWebGLRenderer,
   targetCanvas: HTMLCanvasElement,
+  material: GpuMaterial,
+  source: WasmMaterialSource,
+  wasm: MaterialBindings,
   frame: MaterialFramePayload,
-  coat: { cx: number; cy: number; radius: number },
   pixels: number,
 ): void {
   if (targetCanvas.width !== pixels || targetCanvas.height !== pixels) {
@@ -2183,26 +2501,24 @@ export function compositeMaterialToCanvas(
   const scale = pixels / 100;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, pixels, pixels);
+  const overlays = (shapes: OverlayShapeJson[]) =>
+    paintOverlays(ctx, shapes, frame.color, scale, (mark) =>
+      glRenderer.paintMark(ctx, mark, material, source, wasm, frame, scale),
+    );
 
   // 1. Back ribbons / marks
-  if (frame.backShapes.length > 0) {
-    paintOverlays(ctx, frame.backShapes, frame.color, scale);
-  }
+  overlays(frame.backShapes);
 
-  // 2. 3D material body under frame.root transform
-  const r = frame.root;
-  ctx.setTransform(scale * r[0], scale * r[1], scale * r[2], scale * r[3], scale * r[4], scale * r[5]);
-  const radius = coat.radius * frame.surfaceScale;
-  ctx.drawImage(
-    glRenderer.canvas,
-    coat.cx - radius,
-    coat.cy - radius,
-    2 * radius,
-    2 * radius,
-  );
+  // 2. 3D material body under frame.root transform. Marks share its canvas, so it is drawn right
+  // before it is copied, and not at all while a mark has taken its place.
+  if (frame.surfaceScale > 0.001) {
+    const coat = glRenderer.render(material, source, wasm, frame, scale);
+    const r = frame.root;
+    ctx.setTransform(scale * r[0], scale * r[1], scale * r[2], scale * r[3], scale * r[4], scale * r[5]);
+    const radius = coat.radius * frame.surfaceScale;
+    ctx.drawImage(glRenderer.canvas, coat.cx - radius, coat.cy - radius, 2 * radius, 2 * radius);
+  }
 
   // 3. Front ribbons / marks
-  if (frame.frontShapes.length > 0) {
-    paintOverlays(ctx, frame.frontShapes, frame.color, scale);
-  }
+  overlays(frame.frontShapes);
 }

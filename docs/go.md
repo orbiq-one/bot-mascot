@@ -33,6 +33,18 @@ if err != nil {
 return png.Encode(w, frame) // w is an io.Writer.
 ```
 
+To draw your own avatar, pass its [JSON definition](avatar-format.md) instead of a `Shape`:
+
+```go
+bear, err := os.ReadFile("bear.json")
+if err != nil {
+    return err
+}
+avatar, err := mascot.New(mascot.Options{Definition: bear, Material: mascot.Fluffy, Size: 512})
+```
+
+An invalid definition returns an error that names each problem. `Detail: mascot.Simple` draws the body and eyes alone.
+
 `Shape` also takes custom v1 definition JSON; `mascot.IsValidDefinition` checks it without creating an avatar.
 
 `mascot.NewSilhouette(shape)` returns the avatar's merged outline as SVG path data and its two resting eyes, in a 100 × 100 space with y down, for drawing it yourself.

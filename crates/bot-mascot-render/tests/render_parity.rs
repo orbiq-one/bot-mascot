@@ -1,7 +1,7 @@
 //! Integration tests for dye ramps, fluffy mesh generation, and headless CPU/GPU rendering.
 
 use bot_mascot_core::{
-    get_example, prepared_volume, AvatarMood, AvatarState, RenderOptions, StateInput,
+    get_example, prepared_volume, AvatarMood, AvatarState, RenderOptions, StateInput, ViewRotation,
 };
 use bot_mascot_render::fluffy::{build_mesh, dye_ramp, MeshOptions};
 use bot_mascot_render::shape::MaterialShape;
@@ -128,4 +128,149 @@ fn matte_and_metal_produce_distinct_gpu_renders() {
     assert_ne!(metal.data, flat.data, "metal must differ from flat");
     assert_ne!(metal.data, glass.data, "metal must differ from glass");
     assert_ne!(metal.data, matte.data, "metal must differ from matte");
+}
+
+#[test]
+fn flat_paints_a_features_own_color() {
+    let raw = include_str!("../../../gallery/bear.json");
+    let bear = bot_mascot_core::validate_avatar_value(&serde_json::from_str(raw).unwrap())
+        .ok_value()
+        .unwrap();
+    let cream = |detail| {
+        let opts = RenderOptions { detail, reduced_motion: true, ..Default::default() };
+        let img = AvatarRenderer::new().render(&bear, &opts, Material::Flat, 100).unwrap();
+        img.data.chunks_exact(4).filter(|px| *px == [0xf0, 0xd3, 0xa6, 0xff]).count()
+    };
+    assert!(cream(bot_mascot_core::AvatarDetail::Full) > 400);
+    assert_eq!(cream(bot_mascot_core::AvatarDetail::Simple), 0);
+}
+
+/// Turning in small steps must not make part of a feature pop in or out.
+#[test]
+fn features_change_smoothly_as_the_view_turns() {
+    let raw = include_str!("../../../gallery/bear.json");
+    let bear = bot_mascot_core::validate_avatar_value(&serde_json::from_str(raw).unwrap())
+        .ok_value()
+        .unwrap();
+    const PX: u32 = 120;
+    let ears = |yaw: f64, pitch: f64| -> f64 {
+        let opts = RenderOptions {
+            size: Some(PX as f64),
+            view: Some(ViewRotation { yaw, pitch }),
+            reduced_motion: true,
+            ..Default::default()
+        };
+        // The live path, which thins slices by size.
+        let frame = bot_mascot_core::live_frame(&bear, &opts).unwrap();
+        let img = bot_mascot_render::flat::paint_flat_frame(&frame, PX, PX, 0.0, 0.0, 100.0);
+        let top = (PX * PX * 4 * 2 / 5) as usize;
+        img.data()[..top].chunks_exact(4).filter(|p| *p == [0xf0, 0xd3, 0xa6, 0xff]).count() as f64
+    };
+    let mut worst = (0.0, 0.0, 0.0);
+    for pitch in [-0.3, 0.2] {
+        let mut last = ears(-0.6, pitch);
+        for i in -59..=60 {
+            let yaw = i as f64 / 100.0;
+            let now = ears(yaw, pitch);
+            if (now - last).abs() > worst.0 {
+                worst = ((now - last).abs(), yaw, pitch);
+            }
+            last = now;
+        }
+    }
+    let whole = ears(0.0, 0.0);
+    assert!(worst.0 < 0.06 * whole, "jump of {} px of {whole} at yaw {} pitch {}", worst.0, worst.1, worst.2);
+}
+
+/// Every material shows features and mouth, and leaves them out on request.
+#[test]
+fn every_material_draws_features() {
+    let raw = include_str!("../../../gallery/bear.json");
+    let bear = bot_mascot_core::validate_avatar_value(&serde_json::from_str(raw).unwrap())
+        .ok_value()
+        .unwrap();
+    let mut renderer = AvatarRenderer::new();
+    let mut plain = bear.clone();
+    plain.details.features.clear();
+    plain.details.mouth = None;
+    for material in Material::ALL {
+        let mut render = |def, detail, yaw| {
+            let opts = RenderOptions {
+                detail,
+                view: Some(ViewRotation { yaw, pitch: 0.0 }),
+                reduced_motion: true,
+                ..Default::default()
+            };
+            renderer.render(def, &opts, material, 128).unwrap().data
+        };
+        let (full, simple) = (bot_mascot_core::AvatarDetail::Full, bot_mascot_core::AvatarDetail::Simple);
+        // Blue over red beside the mouth: 0.69 in the cream muzzle, 0.38 in the brown body. Unlike
+        // brightness, a shiny material's reflections leave it alone.
+        let muzzle = |data: &[u8]| {
+            let [r, b] = [0, 2].map(|c| {
+                [48, 80].map(|x| data[(92 * 128 + x) * 4 + c] as f64).iter().sum::<f64>()
+            });
+            b / r
+        };
+        let (with, without) = (render(&bear, full, 0.0), render(&bear, simple, 0.0));
+        assert_ne!(with, without, "{material:?} ignores features");
+        // Clear glass has no body color to tell apart.
+        if material != Material::Glass {
+            let (with, without) = (muzzle(&with), muzzle(&without));
+            assert!(with > without + 0.1, "{material:?} has no cream muzzle: {with} vs {without}");
+        }
+        assert_eq!(without, render(&plain, full, 0.0), "{material:?} simple is not the plain body");
+    }
+}
+
+/// `thinking` and `blocked` replace the body with marks, which wear its material too.
+#[test]
+fn state_marks_are_drawn_in_the_material() {
+    let mut renderer = AvatarRenderer::new();
+    let mug = get_example("mug").unwrap();
+    for state in [AvatarState::Thinking, AvatarState::Blocked] {
+        let opts = RenderOptions {
+            color: Some("#3b82f6".into()),
+            state: Some(StateInput::BuiltIn(state)),
+            reduced_motion: true,
+            ..Default::default()
+        };
+        let mut shades = |material| {
+            let img = renderer.render(&mug, &opts, material, 160).unwrap();
+            let opaque = img.data.chunks_exact(4).filter(|p| p[3] == 255).map(|p| [p[0], p[1], p[2]]);
+            opaque.collect::<std::collections::HashSet<_>>().len()
+        };
+        assert_eq!(shades(Material::Flat), 1, "{state:?} is one color in flat");
+        // Glass is translucent, so few of its pixels are opaque.
+        for material in [Material::Fluffy, Material::Matte, Material::Metal, Material::Soft] {
+            let n = shades(material);
+            assert!(n > 20, "{state:?} in {material:?} has only {n} shades");
+        }
+    }
+}
+
+/// This fox's ears reach under its eyes, whose lower corners they used to cover.
+#[test]
+fn eyes_are_whole_on_a_curved_face() {
+    let fox = r##"{"version":2,"id":"fox","name":"Fox","body":{"path":"M50 28C65 28 73 36 78 47C82 53 88 55 88 60C88 67 78 74 66 79C60 82 56 86 50 86C44 86 40 82 34 79C22 74 12 67 12 60C12 55 18 53 22 47C27 36 35 28 50 28ZM23 52C18 45 14 29 15 16C15 11 18 9 22 11C32 16 41 25 46 36C49 44 39 53 31 55C27 56 25 55 23 52Z"},"eyes":{"x":50,"y":44.5,"spacing":18,"scale":1},"palette":{"cream":"#fff0d6"},"features":[{"id":"chin","path":"M50 70C57 70 60 74 58 78C56 81 44 81 42 78C40 74 43 70 50 70Z","fill":"cream","raise":3}]}"##;
+    let fox = bot_mascot_core::validate_avatar_value(&serde_json::from_str(fox).unwrap()).ok_value().unwrap();
+    let ink = |yaw: f64, only_eyes: bool| {
+        let opts = RenderOptions {
+            size: Some(300.0),
+            view: Some(ViewRotation { yaw, pitch: 0.0 }),
+            reduced_motion: true,
+            ..Default::default()
+        };
+        let mut frame = bot_mascot_core::live_frame(&fox, &opts).unwrap();
+        if only_eyes {
+            frame.shapes.retain(|s| matches!(s, bot_mascot_core::FrameShape::Eye { .. }));
+        }
+        let img = bot_mascot_render::flat::paint_flat_frame(&frame, 300, 300, 0.0, 0.0, 100.0);
+        img.data().chunks_exact(4).filter(|p| *p == [0x15, 0x15, 0x15, 0xff]).count()
+    };
+    for yaw in [-0.5, -0.2, 0.0, 0.2, 0.5] {
+        let (seen, whole) = (ink(yaw, false), ink(yaw, true));
+        // A pixel or two is the ear in front of the far eye's edge.
+        assert!(seen + 4 >= whole, "{seen} of {whole} px of the eyes are seen at yaw {yaw}");
+    }
 }

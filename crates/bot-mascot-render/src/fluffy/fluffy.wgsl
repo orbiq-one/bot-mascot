@@ -7,10 +7,12 @@ struct Uniforms {
     pivot_radius: vec4<f32>,    // xyz = pivot, w = radius
     extent_shell: vec4<f32>,    // xyz = extent, w = shell
     color_strand: vec4<f32>,    // xyz = color, w = strandWidth
-    ink_flags: vec4<f32>,       // xyz = ink, w = unused
+    ink_flags: vec4<f32>,       // xyz = ink, w = paint map mip level (-1 = no paint)
     eye_region0: vec4<f32>,
     eye_region1: vec4<f32>,
     eye_size: vec4<f32>,        // xy = eye0 size, zw = eye1 size
+    mouth: vec4<f32>,           // xy = middle of the corners, z = half width (0 = no mouth), w = sag of the upper lip
+    mouth_open: vec4<f32>,      // x = opening below it, y = lip radius
     pass_info: vec4<u32>,       // x = pass (0 body, 1 shell, 2 strand), y = fewerReads (0/1), z = finish (0 fluffy, 1 matte)
 };
 
@@ -21,6 +23,7 @@ struct Uniforms {
 @group(0) @binding(4) var clamp_sampler: sampler;
 @group(0) @binding(5) var brushed_pile: texture_3d<f32>;
 @group(0) @binding(6) var dye_ramp: texture_2d<f32>;
+@group(0) @binding(7) var paint_tex: texture_2d<f32>;
 
 const BODY: u32 = 0u;
 const SHELL: u32 = 1u;
@@ -39,6 +42,32 @@ fn matte_surface(color: vec3<f32>, n: vec3<f32>, light: vec3<f32>, d: f32) -> ve
     lit = mix(lit * lit, lit, 0.55 + 0.45 * wrap);
     // The socket around each eye sits a little deeper.
     return lit * (1.0 - 0.22 * (1.0 - smoothstep(-0.1, 1.7, d)));
+}
+
+// Features and mouth, projected along z (premultiplied sRGB): the map's left half onto the front,
+// its right half, which has only the parts colored as a whole, onto the back.
+fn surface_paint(p: vec3<f32>) -> vec4<f32> {
+    if (u.ink_flags.w < 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let uv = vec2<f32>(clamp(p.x, 1.0, 99.0) / 200.0, p.y / 100.0);
+    let front = textureSampleLevel(paint_tex, clamp_sampler, uv, u.ink_flags.w);
+    let back = textureSampleLevel(paint_tex, clamp_sampler, uv + vec2<f32>(0.5, 0.0), u.ink_flags.w);
+    return mix(back, front, smoothstep(0.0, 0.6, p.z));
+}
+
+// Roughly how far a point on the front is from the mouth's edge, viewBox units.
+fn mouth_distance(p: vec3<f32>) -> f32 {
+    if (u.mouth.z <= 0.0 || p.z <= 0.0) {
+        return FAR;
+    }
+    let q = p.xy - u.mouth.xy;
+    let t = clamp(q.x / u.mouth.z, -1.0, 1.0);
+    let upper = u.mouth.w * (1.0 - t * t);
+    let lower = upper + u.mouth_open.x * (1.0 - t * t * t * t);
+    let dy = max(max(upper - q.y, q.y - lower), 0.0);
+    let dx = max(abs(q.x) - u.mouth.z, 0.0);
+    return length(vec2<f32>(dx, dy)) - u.mouth_open.y;
 }
 
 struct SocketResult {
@@ -85,6 +114,7 @@ struct VsOut {
     @location(6) variation: f32,
     @location(7) across: f32,
     @location(8) pocket_depth: f32,
+    @location(9) root: vec3<f32>,
 };
 
 fn compute_vs(position: vec3<f32>, normal: vec3<f32>, seed: vec2<f32>, vertex_index: u32) -> VsOut {
@@ -118,7 +148,8 @@ fn compute_vs(position: vec3<f32>, normal: vec3<f32>, seed: vec2<f32>, vertex_in
     let floor_depth = 1.0 - smoothstep(-0.15, 1.65, d);
     p.z = p.z + seat * (0.56 * cap - 0.98 * floor_depth);
 
-    let loft = mix(0.07, 1.0, smoothstep(0.75, 3.7, d));
+    let loft = mix(0.07, 1.0, smoothstep(0.75, 3.7, d))
+        * mix(0.10, 1.0, smoothstep(-0.2, 3.4, mouth_distance(position)));
     let lip = smoothstep(-0.10, 1.0, d) * (1.0 - smoothstep(1.0, 2.85, d));
     if (pass_kind == BODY) {
         p.z = p.z + seat * 0.15 * lip;
@@ -177,6 +208,7 @@ fn compute_vs(position: vec3<f32>, normal: vec3<f32>, seed: vec2<f32>, vertex_in
     out.v = normal;
     out.pile_position = pile_position;
     out.lean = lean;
+    out.root = position;
     out.tip = tip;
     out.variation = variation;
     out.across = across;
@@ -237,10 +269,22 @@ fn brushed_height(pile_position: vec3<f32>, lean: vec3<f32>, fewer_reads: u32) -
     return clamp(0.5 + 1.65 * (locks / 16.0 - 0.5) + 0.16 * (tuft - 0.5), 0.0, 1.0);
 }
 
+fn dyed_fur(color: vec3<f32>, diffuse_level: f32, fiber_light: f32, pile_fill: f32) -> vec3<f32> {
+    let value = max(color.r, max(color.g, color.b));
+    let dye = color / max(value, 0.001);
+    let weakest = min(dye.r, min(dye.g, dye.b));
+    let scatter = (1.0 - dye) * (0.09 + 0.91 * (dye - weakest)) * clamp(1.85 * fiber_light, 0.0, 1.0);
+    let brightness = clamp(value * diffuse_level + (0.35 + 0.65 * value) * fiber_light, 0.0, 1.0);
+    return (dye + scatter) * brightness * pile_fill;
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let view = mat3x3<f32>(u.view_col0.xyz, u.view_col1.xyz, u.view_col2.xyz);
-    let color = u.color_strand.xyz;
+    let body_color = u.color_strand.xyz;
+    // A hair takes the color its root grows from.
+    let paint = surface_paint(in.root);
+    let color = mix(body_color, paint.rgb / max(paint.a, 0.001), paint.a);
     let ink = u.ink_flags.xyz;
     let shell = u.extent_shell.w;
     let pass_kind = u.pass_info.x;
@@ -331,12 +375,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let ramp = textureSampleLevel(dye_ramp, clamp_sampler, vec2<f32>(exposure / DYE_RAMP_RANGE, 0.5), 0.0);
     var base = ramp.rgb;
     if (ramp.a > 0.0) {
-        let value = max(color.r, max(color.g, color.b));
-        let dye = color / max(value, 0.001);
-        let weakest = min(dye.r, min(dye.g, dye.b));
-        let scatter = (1.0 - dye) * (0.09 + 0.91 * (dye - weakest)) * clamp(1.85 * fiber_light, 0.0, 1.0);
-        let brightness = clamp(value * diffuse_level + (0.35 + 0.65 * value) * fiber_light, 0.0, 1.0);
-        base = mix(base, (dye + scatter) * brightness * pile_fill, ramp.a);
+        base = mix(base, dyed_fur(body_color, diffuse_level, fiber_light, pile_fill), ramp.a);
+    }
+    if (paint.a > 0.002) {
+        base = mix(base, dyed_fur(paint.rgb / paint.a, diffuse_level, fiber_light, pile_fill), paint.a);
     }
 
     if (finish == FINISH_MATTE) {

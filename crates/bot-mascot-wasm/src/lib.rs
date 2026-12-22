@@ -7,22 +7,26 @@
 //! Enable feature `wgpu-backend` to also bundle `tiny-skia` + `wgpu` inside WASM.
 
 use bot_mascot_core::color::{parse_hex, Rgb};
-use bot_mascot_core::render::mat_mul;
+use bot_mascot_core::path::Bounds;
+use bot_mascot_core::render::{loops_path, mat_mul};
 use bot_mascot_core::{
     avatar_frame, examples as core_examples, get_example as core_get_example, pointer_gaze,
     render_avatar_scene, render_avatar_svg, scene_frame, validate_avatar_value, Animator,
-    AnimatorInput, AvatarDefinition, AvatarMood, AvatarMotion, AvatarState, EyeMark, FrameShape,
-    GazeTarget, PreparedAvatar, Rect, RenderOptions, Silhouette, StateInput, ValidationResult, ViewRotation,
+    AnimatorInput, AvatarDefinition, AvatarDetail, AvatarMood, AvatarMotion, AvatarState, EyeMark, FramePath, FrameShape,
+    GazeTarget, PreparedAvatar, Rect, RenderOptions, Silhouette, StateInput, SurfacePaint, ValidationResult,
+    ViewRotation,
     DEFAULT_COLOR, DEFAULT_DEPTH, DEFAULT_EYE_COLOR,
 };
 use bot_mascot_render::fluffy::{build_mesh, dye_ramp, MeshOptions};
 use bot_mascot_render::glass::{bake_volume_3d, bake_volume_3d_with, GlassStyle, GRID_HI, GRID_LO};
-use bot_mascot_render::shape::MaterialShape;
+use bot_mascot_render::shape::{Capsule, MaterialShape};
+use bot_mascot_render::soft::{soft_mark, soft_sprite, SoftMaterial, SPRITE_SIZE};
 use bot_mascot_render::Material;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
-use web_sys::{CanvasRenderingContext2d, CanvasWindingRule, HtmlCanvasElement, Path2d};
+use wasm_bindgen::Clamped;
+use web_sys::{CanvasRenderingContext2d, CanvasWindingRule, HtmlCanvasElement, ImageData, Path2d};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,6 +43,7 @@ struct JsRenderOptions {
     motion: Option<String>,
     state_age: Option<f64>,
     reduced_motion: Option<bool>,
+    detail: Option<String>,
 }
 
 impl JsRenderOptions {
@@ -61,6 +66,7 @@ impl JsRenderOptions {
             state_age: self.state_age,
             motion_blend: None,
             reduced_motion: self.reduced_motion.unwrap_or(false),
+            detail: self.detail.as_deref().and_then(AvatarDetail::parse).unwrap_or_default(),
         }
     }
 }
@@ -265,7 +271,38 @@ impl FluffyMeshData {
     }
 }
 
-/// Pre-baked 3D mirror-symmetric R16F glass SDF for direct WebGL2 3D texture upload.
+fn fluffy_mesh_data(shape: &MaterialShape<'_>, cell: f64) -> FluffyMeshData {
+    let b = shape.bounds();
+    let rx = (b.max_x - b.min_x) / 2.0;
+    let ry = (b.max_y - b.min_y) / 2.0;
+    let rz = shape.half_depth();
+    let radius = ((rx * rx + ry * ry + rz * rz).sqrt() + 4.0).ceil();
+    let mesh = build_mesh(shape, MeshOptions { cell, roots: true, ..MeshOptions::default() });
+    FluffyMeshData {
+        vertices: mesh.vertices,
+        indices: mesh.indices,
+        roots: mesh.roots,
+        coarse_start: mesh.coarse.start,
+        coarse_count: mesh.coarse.count,
+        fine_start: mesh.fine.start,
+        fine_count: mesh.fine.count,
+        cx: b.min_x + rx,
+        cy: b.min_y + ry,
+        rx: rx as f32,
+        ry: ry as f32,
+        rz: rz as f32,
+        radius,
+    }
+}
+
+/// The mesh of an upright capsule around the origin: a state mark's dot or bar.
+#[wasm_bindgen(js_name = buildCapsuleMesh)]
+pub fn build_capsule_mesh(radius: f64, half_height: f64, cell: f64) -> FluffyMeshData {
+    let bounds = Bounds { min_x: -radius, max_x: radius, min_y: -half_height, max_y: half_height };
+    fluffy_mesh_data(&MaterialShape::Capsule(Capsule { bounds, radius }), cell)
+}
+
+/// Pre-baked 3D R16F glass SDF (mirrored front to back unless `twoSided`) for direct WebGL2 3D texture upload.
 #[wasm_bindgen]
 pub struct GlassSdfData {
     data_f16: Vec<u16>,
@@ -279,10 +316,15 @@ pub struct GlassSdfData {
     bottom_y: f64,
     radius: f64,
     half_depth: f64,
+    two_sided: bool,
 }
 
 #[wasm_bindgen]
 impl GlassSdfData {
+    #[wasm_bindgen(getter, js_name = twoSided)]
+    pub fn two_sided(&self) -> bool {
+        self.two_sided
+    }
     #[wasm_bindgen(getter, js_name = dataF16)]
     pub fn data_f16(&self) -> Vec<u16> {
         self.data_f16.clone()
@@ -351,6 +393,9 @@ enum OverlayShape {
         d: String,
         even_odd: bool,
         matrix: [f64; 6],
+        /// Width and height of a mark that is a dot or upright bar around its origin.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        capsule: Option<[f64; 2]>,
     },
     Ribbon {
         d: String,
@@ -378,6 +423,10 @@ struct MaterialFramePayload {
     eyes: Vec<MaterialEyeInfo>,
     back_shapes: Vec<OverlayShape>,
     front_shapes: Vec<OverlayShape>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    paint_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mouth: Option<[f64; 6]>,
 }
 
 fn path_nums_box(d: &str, reach: f64) -> (f64, f64, f64, f64) {
@@ -443,6 +492,8 @@ fn eye_mark_key(mark: &EyeMark) -> String {
 #[wasm_bindgen]
 pub struct WasmAvatarRenderer {
     paths: HashMap<String, (String, Path2d)>,
+    /// Baked `soft` bodies by color and outline.
+    sprites: HashMap<String, HtmlCanvasElement>,
 }
 
 #[wasm_bindgen]
@@ -451,12 +502,45 @@ impl WasmAvatarRenderer {
     pub fn new() -> Self {
         Self {
             paths: HashMap::new(),
+            sprites: HashMap::new(),
         }
     }
 
     #[wasm_bindgen(js_name = initGpu)]
     pub fn init_gpu(&self) -> Result<(), JsValue> {
         Ok(())
+    }
+
+    fn soft_sprite(&mut self, d: &str, color: &str) -> Result<Option<HtmlCanvasElement>, JsValue> {
+        let key = format!("{color}|{d}");
+        if let Some(hit) = self.sprites.get(&key) {
+            return Ok(Some(hit.clone()));
+        }
+        let Some(sprite) = soft_sprite(d, color, &SoftMaterial::default(), SPRITE_SIZE, 270.0) else {
+            return Ok(None);
+        };
+        let size = sprite.size as u32;
+        let canvas = web_sys::window()
+            .and_then(|w| w.document())
+            .ok_or_else(|| JsValue::from_str("no document"))?
+            .create_element("canvas")?
+            .dyn_into::<HtmlCanvasElement>()?;
+        canvas.set_width(size);
+        canvas.set_height(size);
+        let ctx = canvas
+            .get_context("2d")?
+            .ok_or_else(|| JsValue::from_str("2d canvas context unavailable"))?
+            .dyn_into::<CanvasRenderingContext2d>()?;
+        ctx.put_image_data(
+            &ImageData::new_with_u8_clamped_array_and_sh(Clamped(&sprite.data), size, size)?,
+            0.0,
+            0.0,
+        )?;
+        if self.sprites.len() >= 64 {
+            self.sprites.clear();
+        }
+        self.sprites.insert(key, canvas.clone());
+        Ok(Some(canvas))
     }
 
     fn get_or_create_path(&mut self, id: &str, d: &str) -> Result<&Path2d, JsValue> {
@@ -489,6 +573,7 @@ pub struct WasmAvatar {
     animator: Animator,
     options: RenderOptions,
     material: Material,
+    paint: Option<SurfacePaint>,
 }
 
 #[wasm_bindgen]
@@ -507,6 +592,7 @@ impl WasmAvatar {
             animator: Animator::new(),
             options,
             material: Material::Flat,
+            paint: None,
         })
     }
 
@@ -569,6 +655,12 @@ impl WasmAvatar {
         self.options.reduced_motion = reduced;
     }
 
+    /// `full` (default) or `simple`: whether a v2 definition's features and mouth are drawn.
+    #[wasm_bindgen(js_name = setDetail)]
+    pub fn set_detail(&mut self, detail: Option<String>) {
+        self.options.detail = detail.as_deref().and_then(AvatarDetail::parse).unwrap_or_default();
+    }
+
     #[wasm_bindgen(js_name = setMaterial)]
     pub fn set_material(&mut self, material: &str) {
         self.material = Material::parse(material).unwrap_or(Material::Flat);
@@ -584,52 +676,38 @@ impl WasmAvatar {
     #[wasm_bindgen(js_name = shapeKey)]
     pub fn shape_key(&self) -> String {
         format!(
-            "{}|{}|{}",
+            "{}|{}|{}|{}",
             self.def.id,
             self.def.body.path,
-            self.options.depth.unwrap_or(DEFAULT_DEPTH)
+            self.options.depth.unwrap_or(DEFAULT_DEPTH),
+            self.prepared.surface(self.options.detail).1
         )
+    }
+
+    /// The features and mouth behind the last material frame's `paintKey`, as seen from the front:
+    /// `[side, color, path][]`, bottom first; side 0 is the front, 1 the back.
+    #[wasm_bindgen(js_name = paintLayersJson)]
+    pub fn paint_layers_json(&self) -> String {
+        let layers: Vec<(u8, &str, String)> = self
+            .paint
+            .iter()
+            .flat_map(|p| p.layers.iter().map(|l| (0, l)).chain(p.back.iter().map(|l| (1, l))))
+            .map(|(side, (fill, loops))| (side, fill.as_str(), loops_path(loops)))
+            .collect();
+        serde_json::to_string(&layers).unwrap()
     }
 
     /// Build the 3D fluffy mesh (vertices, indices, roots, bounds) in Rust/WASM for WebGL2 upload.
     #[wasm_bindgen(js_name = buildFluffyMesh)]
     pub fn build_fluffy_mesh(&self, cell: f64) -> FluffyMeshData {
-        let vol = self.prepared.volume();
-        let shape = MaterialShape::Volume(vol);
-        let b = vol.bounds;
-        let rx = (b.max_x - b.min_x) / 2.0;
-        let ry = (b.max_y - b.min_y) / 2.0;
-        let rz = shape.half_depth();
-        let radius = ((rx * rx + ry * ry + rz * rz).sqrt() + 4.0).ceil();
-        let mesh = build_mesh(
-            &shape,
-            MeshOptions {
-                cell,
-                roots: true,
-                ..MeshOptions::default()
-            },
-        );
-        FluffyMeshData {
-            vertices: mesh.vertices,
-            indices: mesh.indices,
-            roots: mesh.roots,
-            coarse_start: mesh.coarse.start,
-            coarse_count: mesh.coarse.count,
-            fine_start: mesh.fine.start,
-            fine_count: mesh.fine.count,
-            cx: b.min_x + rx,
-            cy: b.min_y + ry,
-            rx: rx as f32,
-            ry: ry as f32,
-            rz: rz as f32,
-            radius,
-        }
+        let vol = self.prepared.surface(self.options.detail).0;
+        fluffy_mesh_data(&MaterialShape::Volume(vol), cell)
     }
 
     /// Bake the 3D glass SDF (R16F u16 array + bounds) in Rust/WASM for WebGL2 3D texture upload.
     #[wasm_bindgen(js_name = bakeGlassSdf)]
     pub fn bake_glass_sdf(&self, hi_res: bool) -> GlassSdfData {
-        let vol = self.prepared.volume();
+        let vol = self.prepared.surface(self.options.detail).0;
         let shape = MaterialShape::Volume(vol);
         let b = vol.bounds;
         let rx = (b.max_x - b.min_x) / 2.0;
@@ -641,7 +719,7 @@ impl WasmAvatar {
         GlassSdfData {
             data_f16: sdf.data_f16,
             nxy: nxy as u32,
-            nz: nz as u32,
+            nz: sdf.nz as u32,
             box_min: sdf.box_min,
             box_span: sdf.box_span,
             voxel_step: sdf.voxel_step,
@@ -650,13 +728,14 @@ impl WasmAvatar {
             bottom_y: sdf.bottom_y,
             radius,
             half_depth: sdf.half_depth,
+            two_sided: sdf.two_sided,
         }
     }
 
     /// Bake the 3D metal SDF (same layout as [`Self::bake_glass_sdf`], metal fillet/dome tuning).
     #[wasm_bindgen(js_name = bakeMetalSdf)]
     pub fn bake_metal_sdf(&self, hi_res: bool) -> GlassSdfData {
-        let vol = self.prepared.volume();
+        let vol = self.prepared.surface(self.options.detail).0;
         let b = vol.bounds;
         let rx = (b.max_x - b.min_x) / 2.0;
         let ry = (b.max_y - b.min_y) / 2.0;
@@ -666,7 +745,7 @@ impl WasmAvatar {
         GlassSdfData {
             data_f16: sdf.data_f16,
             nxy: nxy as u32,
-            nz: nz as u32,
+            nz: sdf.nz as u32,
             box_min: sdf.box_min,
             box_span: sdf.box_span,
             voxel_step: sdf.voxel_step,
@@ -675,6 +754,7 @@ impl WasmAvatar {
             bottom_y: sdf.bottom_y,
             radius,
             half_depth: sdf.half_depth,
+            two_sided: sdf.two_sided,
         }
     }
 
@@ -693,7 +773,8 @@ impl WasmAvatar {
     ) -> String {
         self.step_internal(now_ms, time_s, has_target, target_x, target_y, hold, pixels);
         let frame = self.prepared.live_frame(&self.options);
-        let vol = self.prepared.volume();
+        self.paint = self.prepared.paint(&frame);
+        let vol = self.prepared.surface(self.options.detail).0;
         let rgb: Rgb = parse_hex(&frame.color)
             .or_else(|| parse_hex(DEFAULT_COLOR))
             .unwrap();
@@ -731,10 +812,8 @@ impl WasmAvatar {
             });
         }
 
-        let mut path_map: HashMap<&str, (&str, bool)> = HashMap::with_capacity(frame.paths.len());
-        for fp in &frame.paths {
-            path_map.insert(&fp.id, (&fp.d, fp.even_odd));
-        }
+        let path_map: HashMap<&str, &FramePath> =
+            frame.paths.iter().map(|fp| (fp.id.as_str(), fp)).collect();
 
         let mut back_shapes = Vec::new();
         let mut front_shapes = Vec::new();
@@ -743,11 +822,12 @@ impl WasmAvatar {
             match shape {
                 FrameShape::Slice { key, path, matrix } => {
                     if key.starts_with("mark-") {
-                        if let Some(&(d, even_odd)) = path_map.get(path.as_str()) {
+                        if let Some(fp) = path_map.get(path.as_str()) {
                             let item = OverlayShape::Mark {
-                                d: d.to_string(),
-                                even_odd,
+                                d: fp.d.clone(),
+                                even_odd: fp.even_odd,
                                 matrix: mat_mul(frame.root, *matrix),
+                                capsule: fp.round.then_some([fp.box_.w, fp.box_.h]),
                             };
                             if seen_body {
                                 front_shapes.push(item);
@@ -759,7 +839,8 @@ impl WasmAvatar {
                         seen_body = true;
                     }
                 }
-                FrameShape::Eye { .. } => {}
+                // The shaders draw both on the body: eyes as sockets, features from the paint map.
+                FrameShape::Eye { .. } | FrameShape::Paint { .. } => {}
                 FrameShape::Ribbon { d, matrix, gradient, points, .. } => {
                     let item = OverlayShape::Ribbon {
                         d: d.clone(),
@@ -796,6 +877,12 @@ impl WasmAvatar {
             eyes,
             back_shapes,
             front_shapes,
+            paint_key: self.paint.as_ref().map(|p| p.key.clone()),
+            mouth: self
+                .paint
+                .as_ref()
+                .and_then(|p| p.mouth)
+                .map(|m| [m.x, m.y, m.half, m.sag, m.open, m.r]),
         };
         serde_json::to_string(&payload).unwrap()
     }
@@ -848,7 +935,23 @@ impl WasmAvatar {
         pixels: u32,
     ) -> Result<(), JsValue> {
         self.step_internal(now_ms, time_s, has_target, target_x, target_y, hold, pixels);
-        let frame = self.prepared.live_frame(&self.options);
+        // The soft sprite is baked from the front, so its frame is posed that way too.
+        let soft = self.material == Material::Soft && self.options.depth != Some(0.0);
+        let frame = if soft {
+            let front = RenderOptions {
+                view: Some(ViewRotation { yaw: 0.0, pitch: 0.0 }),
+                ..self.options.clone()
+            };
+            self.prepared.live_frame(&front)
+        } else {
+            self.prepared.live_frame(&self.options)
+        };
+        let sprite = if soft {
+            renderer.soft_sprite(&self.def.body.path, &frame.color)?
+        } else {
+            None
+        };
+        let mut sprite_drawn = false;
         if canvas.width() != pixels || canvas.height() != pixels {
             canvas.set_width(pixels);
             canvas.set_height(pixels);
@@ -865,21 +968,18 @@ impl WasmAvatar {
         ctx.set_fill_style_str(&frame.color);
         ctx.set_stroke_style_str(&frame.ink);
 
-        let mut path_rules: HashMap<&str, (&str, CanvasWindingRule)> =
-            HashMap::with_capacity(frame.paths.len());
-        for fp in &frame.paths {
-            let rule = if fp.even_odd {
-                CanvasWindingRule::Evenodd
-            } else {
-                CanvasWindingRule::Nonzero
-            };
-            path_rules.insert(&fp.id, (&fp.d, rule));
-        }
+        let paths: HashMap<&str, &FramePath> =
+            frame.paths.iter().map(|fp| (fp.id.as_str(), fp)).collect();
 
         for shape in &frame.shapes {
             match shape {
-                FrameShape::Slice { path, matrix, .. } => {
-                    let m = mat_mul(frame.root, *matrix);
+                FrameShape::Slice { key, path, matrix } => {
+                    // The sprite takes the place of the whole slice stack.
+                    let sprite = sprite.as_ref().filter(|_| !key.starts_with("mark-"));
+                    if sprite.is_some() && sprite_drawn {
+                        continue;
+                    }
+                    let m = mat_mul(frame.root, if sprite.is_some() { frame.body_matrix } else { *matrix });
                     ctx.set_transform(
                         scale * m[0],
                         scale * m[1],
@@ -888,8 +988,26 @@ impl WasmAvatar {
                         scale * m[4],
                         scale * m[5],
                     )?;
-                    if let Some(&(d, rule)) = path_rules.get(path.as_str()) {
-                        let p2d = renderer.get_or_create_path(path, d)?;
+                    if let Some(sprite) = sprite {
+                        ctx.draw_image_with_html_canvas_element_and_dw_and_dh(sprite, 0.0, 0.0, 100.0, 100.0)?;
+                        sprite_drawn = true;
+                    } else if let Some(fp) = paths.get(path.as_str()) {
+                        // Under soft, the only slices left are the state marks.
+                        let mark = if soft { soft_mark(&fp.d, fp.box_, fp.round) } else { None };
+                        if let Some((d, area)) = mark
+                            && let Some(sprite) = renderer.soft_sprite(&d, &frame.color)?
+                        {
+                            ctx.draw_image_with_html_canvas_element_and_dw_and_dh(
+                                &sprite, area.x, area.y, area.w, area.h,
+                            )?;
+                            continue;
+                        }
+                        let rule = if fp.even_odd {
+                            CanvasWindingRule::Evenodd
+                        } else {
+                            CanvasWindingRule::Nonzero
+                        };
+                        let p2d = renderer.get_or_create_path(path, &fp.d)?;
                         ctx.fill_with_path_2d_and_winding(p2d, rule);
                     }
                 }
@@ -926,6 +1044,31 @@ impl WasmAvatar {
                             ctx.fill_with_path_2d(&p2d);
                         }
                     }
+                    ctx.set_fill_style_str(&frame.color);
+                }
+                FrameShape::Paint { matrix, loops, fill, .. } => {
+                    let m = mat_mul(frame.root, *matrix);
+                    ctx.set_transform(
+                        scale * m[0],
+                        scale * m[1],
+                        scale * m[2],
+                        scale * m[3],
+                        scale * m[4],
+                        scale * m[5],
+                    )?;
+                    ctx.begin_path();
+                    for pts in loops {
+                        for (i, p) in pts.iter().enumerate() {
+                            if i == 0 {
+                                ctx.move_to(p[0], p[1]);
+                            } else {
+                                ctx.line_to(p[0], p[1]);
+                            }
+                        }
+                        ctx.close_path();
+                    }
+                    ctx.set_fill_style_str(fill);
+                    ctx.fill();
                     ctx.set_fill_style_str(&frame.color);
                 }
                 FrameShape::Ribbon { d, matrix, gradient, points, .. } => {

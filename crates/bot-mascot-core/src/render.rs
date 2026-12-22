@@ -7,9 +7,12 @@ use crate::color::{
 };
 use crate::effects::{body_scale, mark_parts, ribbon_pieces, ribbon_reach, rim_of, Rim};
 use crate::eyes::{eye_path, plain_look, EyeSpot, PlainLook};
+use crate::features::{
+    build_features, build_mouth, mouth_outline, mouth_shape, palette_fill, Fill, MouthShape, Piece, Skin, SurfacePaint,
+};
 use crate::motion::{compute_pose, hash_string, noise, EyeLook, Pose, PoseInput};
 use crate::path::{Bounds, Point};
-use crate::types::{AvatarDefinition, Box2D, RenderOptions, ValidationResult};
+use crate::types::{AvatarDefinition, AvatarDetail, Box2D, RenderOptions, ValidationResult, BODY_FILL};
 use crate::validate::{
     analyze_body, eye_centers, gaze_range, validate_avatar, GazeRange, EYE_H, EYE_W, GAZE_X,
     GAZE_Y, HAPPY_ARC_BASE, HAPPY_ARC_HALF_WIDTH, HAPPY_ARC_PEAK, HAPPY_ARC_STROKE,
@@ -105,6 +108,16 @@ pub enum FrameShape {
         #[serde(skip)]
         points: Vec<[f64; 2]>,
     },
+    /// One layer of a feature, or the mouth, in its own color (nonzero fill).
+    Paint {
+        key: String,
+        /// Left empty by [`live_frame`], whose painters use `loops`.
+        d: String,
+        matrix: Matrix,
+        fill: String,
+        #[serde(skip)]
+        loops: Vec<Vec<Point>>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -135,6 +148,9 @@ pub struct FrameSurface {
     pub view: ViewBasis,
     pub scale: f64,
     pub eyes: Vec<SurfaceEye>,
+    /// The mouth's look `[arc, slit]`; none when features and mouth are not drawn.
+    #[serde(skip)]
+    pub details: Option<[f64; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -194,9 +210,29 @@ struct Prepared {
     ids: HashMap<String, String>,
     detail: Mutex<HashMap<String, Vec<bool>>>,
     rims: OnceLock<(Rim, Rim)>,
+    features: Vec<Piece>,
+    /// The volume with its raised features, and its id; none when nothing is raised.
+    relief: Option<(Volume, String)>,
+    /// Highest point of the body under each eye, over all parts.
+    eye_ground: [f64; 2],
+    /// The mouth as last drawn: it only changes while the mood does.
+    mouth: Mutex<Option<(MouthShape, Arc<Piece>)>>,
 }
 
 impl Prepared {
+    fn mouth_piece(&self, look: MouthShape) -> Arc<Piece> {
+        let mut last = self.mouth.lock().unwrap();
+        if let Some((shape, piece)) = &*last
+            && *shape == look
+        {
+            return piece.clone();
+        }
+        let ground = self.relief.as_ref().map_or(&self.vol, |(vol, _)| vol);
+        let piece = Arc::new(build_mouth(look, Fill::Ink, ground, &self.features));
+        *last = Some((look, piece.clone()));
+        piece
+    }
+
     fn rims(&self) -> &(Rim, Rim) {
         self.rims
             .get_or_init(|| ribbon_rims(&self.polys, self.vol.bounds))
@@ -218,8 +254,8 @@ fn depth_option(depth: Option<f64>) -> f64 {
 
 fn prepare(def: &AvatarDefinition, depth: f64) -> Result<Arc<Prepared>, String> {
     let key = format!(
-        "{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}",
-        def.id, def.name, def.body.path, def.eyes.x, def.eyes.y, def.eyes.spacing, def.eyes.scale, depth
+        "{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{:?}",
+        def.id, def.name, def.body.path, def.eyes.x, def.eyes.y, def.eyes.spacing, def.eyes.scale, depth, def.details
     );
     {
         let cache = prepared_cache().lock().unwrap();
@@ -264,6 +300,25 @@ fn prepare(def: &AvatarDefinition, depth: f64) -> Result<Arc<Prepared>, String> 
         },
     );
     let seed = hash_string(&validated.id);
+    let (features, relief) = build_features(
+        &validated.details.features,
+        |name| palette_fill(&validated, name),
+        &vol,
+        depth / DEFAULT_DEPTH,
+    );
+    let relief = relief.map(|vol| {
+        let shape = to_base36(hash_string(&format!("{:?}", validated.details.features)));
+        (vol, format!("{id}-{shape}"))
+    });
+    let eye_ground = eye_centers(validated.eyes).map(|[x, y]| {
+        let (w, h) = (EYE_W * vol.eye_scale / 2.0, EYE_H * vol.eye_scale / 2.0);
+        (0..81)
+            .map(|i| {
+                let (u, v) = ((i % 9) as f64 / 4.0 - 1.0, (i / 9) as f64 / 4.0 - 1.0);
+                vol.front_height(x + 1.2 * w * u, y + 1.1 * h * v)
+            })
+            .fold(0.0, f64::max)
+    });
     let prepared = Arc::new(Prepared {
         def: validated,
         vol,
@@ -274,6 +329,10 @@ fn prepare(def: &AvatarDefinition, depth: f64) -> Result<Arc<Prepared>, String> 
         ids,
         detail: Mutex::new(HashMap::new()),
         rims: OnceLock::new(),
+        features,
+        relief,
+        eye_ground,
+        mouth: Mutex::new(None),
     });
     let mut cache = prepared_cache().lock().unwrap();
     if cache.len() >= 64
@@ -304,6 +363,36 @@ impl PreparedAvatar {
 
     pub fn id(&self) -> &str {
         &self.0.id
+    }
+
+    /// What a 3D material shapes: the volume, with any raised features on it, and an id for caching.
+    pub fn surface(&self, detail: AvatarDetail) -> (&Volume, &str) {
+        let p = &self.0;
+        match &p.relief {
+            Some((vol, id)) if detail == AvatarDetail::Full => (vol, id),
+            _ => (&p.vol, &p.id),
+        }
+    }
+
+    /// The colors a 3D material projects onto that shape in `frame`; none without features or mouth.
+    pub fn paint(&self, frame: &AvatarFrame) -> Option<SurfacePaint> {
+        let p = &self.0;
+        let [arc, slit] = frame.surface.details?;
+        // The mouth moves in small steps, so easing between moods redraws it a few times, not always.
+        let step = |v: f64| js_round(v.clamp(0.0, 1.0) * 24.0) / 24.0;
+        let (arc, slit) = (step(arc), step(slit));
+        let painted = |f: &Piece| {
+            (f.fill.hex(&frame.color, &frame.ink).to_string(), f.painted().clone())
+        };
+        let mut layers: Vec<_> = p.features.iter().map(painted).collect();
+        let back = p.features.iter().filter(|f| f.skin.is_some()).map(painted).collect();
+        let mouth = p.def.details.mouth.map(|m| mouth_shape(m, arc, slit));
+        if let Some(mouth) = mouth {
+            layers.push((frame.ink.clone(), vec![mouth_outline(mouth)]));
+        }
+        let shape = to_base36(hash_string(&format!("{:?}", p.def.details)));
+        let key = format!("{}|{shape}|{}|{}|{arc}|{slit}", p.id, frame.color, frame.ink);
+        Some(SurfacePaint { key, layers, back, mouth })
     }
 
     pub fn frame(&self, options: &RenderOptions) -> AvatarFrame {
@@ -878,7 +967,8 @@ fn effects_of(
             Some(&followed),
             need_ribbon_path,
         );
-        let palette = ribbon_palette(options.color.as_deref(), p.seed);
+        let own = p.def.details.palette.get(BODY_FILL);
+        let palette = ribbon_palette(options.color.as_deref().or(own.map(String::as_str)), p.seed);
         pieces
             .into_iter()
             .map(|r| {
@@ -955,6 +1045,32 @@ fn effects_of(
     }
 }
 
+/// The color asked for, else the definition's own, else the default.
+fn body_color(p: &Prepared, options: &RenderOptions) -> String {
+    let own = p.def.details.palette.get(BODY_FILL).map_or(DEFAULT_COLOR, String::as_str);
+    normalized_color(options.color.as_deref(), &normalized_color(Some(own), DEFAULT_COLOR))
+}
+
+fn shows_details(p: &Prepared, options: &RenderOptions) -> bool {
+    !(p.def.details.features.is_empty() && p.def.details.mouth.is_none())
+        && options.detail == AvatarDetail::Full
+}
+
+/// Outlines as SVG path data.
+pub fn loops_path(loops: &[Vec<Point>]) -> String {
+    let mut d = String::new();
+    for pts in loops {
+        for (i, p) in pts.iter().enumerate() {
+            d.push(if i == 0 { 'M' } else { 'L' });
+            push_fmt_num(&mut d, p[0]);
+            d.push(' ');
+            push_fmt_num(&mut d, p[1]);
+        }
+        d.push('Z');
+    }
+    d
+}
+
 fn pose_of(p: &Prepared, options: &RenderOptions) -> Pose {
     compute_pose(&PoseInput {
         seed: p.seed,
@@ -984,7 +1100,7 @@ fn flat_frame_prepared(
     options: &RenderOptions,
     size: Option<f64>,
 ) -> AvatarFrame {
-    let color = normalized_color(options.color.as_deref(), DEFAULT_COLOR);
+    let color = body_color(p, options);
     let ink = normalized_color(options.eye_color.as_deref(), DEFAULT_EYE_COLOR);
     let pose = pose_of(p, options);
     let v = view_basis(pose.yaw, pose.pitch);
@@ -1034,6 +1150,18 @@ fn flat_frame_prepared(
         } else {
             0.0
         };
+        // Slices that change nothing on a one-color body are skipped, a different set at every
+        // angle. One in front of a feature covers part of it, so those are always drawn.
+        let details = shows_details(p, options);
+        let lowest = if !details || stack != SliceAxis::Z {
+            f64::INFINITY
+        } else if p.features.iter().any(|f| f.skin.is_some()) {
+            f64::NEG_INFINITY
+        } else if v.facing > 0.0 {
+            p.features.iter().map(|f| f.depth_z(v)).fold(f64::INFINITY, f64::min)
+        } else {
+            f64::INFINITY
+        };
         let mut k = 0usize;
         let stack_ch = if stack == SliceAxis::Z { 'z' } else { 'x' };
         for (i, part) in p.vol.parts.iter().enumerate() {
@@ -1042,14 +1170,17 @@ fn flat_frame_prepared(
             } else {
                 &part.x_slices
             };
+            let colored =
+                details && p.features.iter().any(|f| f.skin.as_ref().is_some_and(|s| s.part == i));
             let mut last_at = f64::NEG_INFINITY;
             for (j, s) in slices.iter().enumerate() {
                 let keep_it = kept[k];
                 k += 1;
-                if !keep_it || !slice_cull(v, s) {
+                let covers = v.facing * s.at > lowest;
+                if colored || !keep_it || !(covers || slice_cull(v, s)) {
                     continue;
                 }
-                if min_shift > 0.0 {
+                if min_shift > 0.0 && !covers {
                     let essential =
                         (s.at == 0.0 && s.inset == 0.0) || j == 0 || j + 1 == slices.len();
                     if !essential && s.at - last_at < min_shift {
@@ -1092,6 +1223,69 @@ fn flat_frame_prepared(
             }
         }
 
+        // How near the features covering each eye come: the eyes are painted over them.
+        let mut eye_floor = [f64::NEG_INFINITY; 2];
+        if details {
+            let mouth = p.def.details.mouth.map(|m| {
+                p.mouth_piece(mouth_shape(m, pose.eyes.arc, pose.eyes.slit))
+            });
+            let centers = eye_centers(p.def.eyes);
+            let ground = p.relief.as_ref().map_or(&p.vol, |(vol, _)| vol);
+        let mut nearest: Vec<f64> = Vec::with_capacity(p.features.len());
+        let mut paint = |depth: f64, key: String, fill: &str, loops: Vec<Vec<Point>>| {
+            if !loops.is_empty() {
+                items.push((
+                    depth,
+                    FrameShape::Paint {
+                        key,
+                        d: if size.is_none() { loops_path(&loops) } else { String::new() },
+                        matrix: shrink(identity_matrix()),
+                        fill: fill.to_string(),
+                        loops,
+                    },
+                ));
+            }
+        };
+        for (i, piece) in p.features.iter().chain(mouth.as_deref()).enumerate() {
+            let fill = piece.fill.hex(&color, &ink);
+            // A part colored as a whole: these slices take the place of its own.
+            if let Some(skin) = &piece.skin {
+                if stack == SliceAxis::Z {
+                    for (j, (at, loops)) in skin.z.iter().enumerate() {
+                        for (side, z) in [("a", *at), ("b", -at)] {
+                            let seen = Skin::project_z(loops, z, v, pivot);
+                            paint(v.facing * z + 1e-9, format!("f{i}{side}{j}"), fill, seen);
+                        }
+                    }
+                } else {
+                    for (j, (x, loops)) in skin.x.iter().enumerate() {
+                        let seen = Skin::project_x(loops, *x, v, pivot);
+                        paint(-v.s_y * v.c_p * x + 1e-9, format!("f{i}x{j}"), fill, seen);
+                    }
+                }
+                if stack == SliceAxis::X || v.facing < 0.0 {
+                    let behind =
+                        if stack == SliceAxis::Z { -piece.depth_z(v) } else { piece.depth_x(v) };
+                    paint(behind + 1e-7, format!("f{i}back"), fill, piece.project(ground, v, pivot, true));
+                }
+            }
+            let own = if stack == SliceAxis::Z { piece.depth_z(v) } else { piece.depth_x(v) };
+            let near = piece
+                .under
+                .iter()
+                .map(|&u| nearest[u])
+                .fold(own, f64::max)
+                + 1e-7;
+            paint(near, format!("f{i}"), fill, piece.project(ground, v, pivot, false));
+                nearest.push(near);
+                for (floor, center) in eye_floor.iter_mut().zip(centers) {
+                    if piece.covers(center) {
+                        *floor = floor.max(near);
+                    }
+                }
+            }
+        }
+
         for (idx, &e) in states.iter().enumerate() {
             let plane = p.vol.eye_planes[idx];
             if !eye_visible(v, plane) {
@@ -1111,8 +1305,14 @@ fn flat_frame_prepared(
             } else {
                 x_depth * (e.x + e.dx) + x_depth.abs() * half_w
             };
+            // An ear may reach under an eye and stand higher than the face there.
+            let surface = if details && stack == SliceAxis::Z && v.facing > 0.0 {
+                v.facing * p.eye_ground[idx]
+            } else {
+                f64::NEG_INFINITY
+            };
             items.push((
-                depth + 1e-6,
+                depth.max(eye_floor[idx]).max(surface) + 1e-6,
                 FrameShape::Eye {
                     key: if idx == 0 {
                         "eye-0".into()
@@ -1196,6 +1396,7 @@ fn flat_frame_prepared(
             view: v,
             scale: fx.body,
             eyes: if fx.body > 0.0 { eyes } else { Vec::new() },
+            details: shows_details(p, options).then_some([pose.eyes.arc, pose.eyes.slit]),
         },
         body_matrix: shrink(identity_matrix()),
     }
@@ -1324,6 +1525,15 @@ fn serialize_avatar_svg(frame: &AvatarFrame, size_opt: Option<f64>) -> String {
                 out.push_str(r#"">"#);
                 out.push_str(&eye_svg(mark, &frame.ink));
                 out.push_str("</g>");
+            }
+            FrameShape::Paint { d, matrix, fill, .. } => {
+                out.push_str(r#"<path d=""#);
+                out.push_str(d);
+                out.push_str(r#"" fill=""#);
+                out.push_str(fill);
+                out.push_str(r#"" transform=""#);
+                push_mat(&mut out, *matrix);
+                out.push_str(r#""/>"#);
             }
             FrameShape::Ribbon { d, matrix, gradient, .. } => {
                 out.push_str(r#"<g transform=""#);

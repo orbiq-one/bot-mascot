@@ -8,6 +8,8 @@ mod blit;
 pub mod flat;
 pub mod fluffy;
 pub mod glass;
+#[cfg(feature = "gpu")]
+pub mod paint;
 pub mod shape;
 pub mod soft;
 #[cfg(feature = "skia")]

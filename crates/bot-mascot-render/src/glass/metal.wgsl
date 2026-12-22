@@ -9,7 +9,7 @@ struct Uniforms {
     box_span_halfd: vec4<f32>,    // xyz = boxSpan, w = halfDepth
     pivot_bottomy: vec4<f32>,     // xyz = pivot, w = bottomY
     voxel_pix_cap: vec4<f32>,     // xy = voxelStep, z = pixelSize, w = isCapsule (0.0 or 1.0)
-    capsule_dims: vec4<f32>,      // xy = capsuleDims, zw = unused
+    capsule_dims: vec4<f32>,      // xy = capsuleDims, z = paint map mip level (-1 = no paint), w = field spans both sides (0.0 or 1.0)
     color_pad: vec4<f32>,         // xyz = color
     ink_pad: vec4<f32>,           // xyz = ink
     eye_region0: vec4<f32>,
@@ -21,6 +21,7 @@ struct Uniforms {
 @group(0) @binding(1) var volume_field: texture_3d<f32>;
 @group(0) @binding(2) var eye_field: texture_2d<f32>;
 @group(0) @binding(3) var linear_sampler: sampler;
+@group(0) @binding(4) var paint_tex: texture_2d<f32>;
 
 const FAR: f32 = 3.8;
 
@@ -49,7 +50,7 @@ fn map_sdf(p: vec3<f32>) -> f32 {
         q.y = q.y - clamp(q.y, -u.capsule_dims.y, u.capsule_dims.y);
         return length(q) - u.capsule_dims.x;
     }
-    let q = vec3<f32>(p.x, p.y, abs(p.z));
+    let q = vec3<f32>(p.x, p.y, select(abs(p.z), p.z, u.capsule_dims.w > 0.5));
     let box_min = u.box_min_radius.xyz;
     let box_span = u.box_span_halfd.xyz;
     let box_max = box_min + box_span;
@@ -65,6 +66,18 @@ fn map_sdf(p: vec3<f32>) -> f32 {
         return max(-sd_inside_pos, 0.0) + out_dist;
     }
     return -sd_inside_pos;
+}
+
+// Features and mouth, projected along z (premultiplied sRGB): the map's left half onto the front,
+// its right half, which has only the parts colored as a whole, onto the back.
+fn surface_paint(p: vec3<f32>) -> vec4<f32> {
+    if (u.capsule_dims.z < 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let uv = vec2<f32>(clamp(p.x, 1.0, 99.0) / 200.0, p.y / 100.0);
+    let front = textureSampleLevel(paint_tex, linear_sampler, uv, u.capsule_dims.z);
+    let back = textureSampleLevel(paint_tex, linear_sampler, uv + vec2<f32>(0.5, 0.0), u.capsule_dims.z);
+    return mix(back, front, smoothstep(0.0, 0.6, p.z));
 }
 
 fn calc_normal_stride(p: vec3<f32>, mult: f32) -> vec3<f32> {
@@ -295,7 +308,7 @@ fn trace_ray(
     screen_xy: vec2<f32>,
     view: mat3x3<f32>,
     inv_view: mat3x3<f32>,
-    f0: vec3<f32>,
+    body_f0: vec3<f32>,
     brush_fade: f32,
 ) -> vec4<f32> {
     let radius = u.box_min_radius.w;
@@ -362,6 +375,14 @@ fn trace_ray(
     let p1 = ro + rd * t;
     let n1 = calc_normal(p1);
     let ao = calc_ao(p1, n1);
+    let paint = surface_paint(p1);
+    var f0 = body_f0;
+    if (paint.a > 0.002) {
+        // Bare metal is never dark; a dark feature is blackened, or nose and mouth would not read.
+        let c = paint.rgb / paint.a;
+        let blackened = mix(0.16, 1.0, smoothstep(0.05, 0.50, max(c.r, max(c.g, c.b))));
+        f0 = mix(body_f0, metal_f0_of(c) * blackened, paint.a);
+    }
 
     let brush = brush_grain(p1);
     var n_metal = n1;

@@ -1,12 +1,13 @@
 //! wgpu ray-marched glass renderer. Matches Open Bot Avatar's dom/glass/renderer.ts.
 
-use crate::fluffy::renderer::{align_to, read_buffer_rgba, RenderedMaterial};
+use crate::fluffy::renderer::{align_to, read_buffer_rgba, read_buffer_rgba_async, RenderedMaterial};
 use crate::glass::sdf::{bake_volume_3d_with, GRID_HI, GRID_LO};
 pub use crate::glass::GlassStyle;
+use crate::paint::{paint_lod, PaintTexture};
 use crate::shape::MaterialShape;
 use crate::socket::{exposed_height, socket_key, socket_region, socket_tile, SOCKET_TILE};
 use bot_mascot_core::color::{parse_hex, Rgb};
-use bot_mascot_core::{SurfaceEye, ViewBasis, DEFAULT_COLOR, DEFAULT_EYE_COLOR};
+use bot_mascot_core::{SurfaceEye, SurfacePaint, ViewBasis, DEFAULT_COLOR, DEFAULT_EYE_COLOR};
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
 
@@ -45,6 +46,7 @@ struct BakedGlass {
     radius: f64,
     half_depth: f64,
     capsule: bool,
+    two_sided: bool,
     capsule_dims: [f32; 2],
 }
 
@@ -64,6 +66,7 @@ pub struct GlassRenderer {
     eye_view: wgpu::TextureView,
     dummy_view: wgpu::TextureView,
     linear_sampler: wgpu::Sampler,
+    paint: PaintTexture,
     shapes: HashMap<String, BakedGlass>,
     socket_tiles: HashMap<String, Vec<u8>>,
     uploaded_contours: [String; 2],
@@ -191,6 +194,7 @@ impl GlassRenderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                PaintTexture::layout_entry(4),
             ],
         });
 
@@ -237,6 +241,7 @@ impl GlassRenderer {
             eye_view,
             dummy_view,
             linear_sampler,
+            paint: PaintTexture::new(device),
             shapes: HashMap::new(),
             socket_tiles: HashMap::new(),
             uploaded_contours: [String::new(), String::new()],
@@ -326,6 +331,10 @@ impl GlassRenderer {
                             binding: 3,
                             resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
                         },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: wgpu::BindingResource::TextureView(&self.paint.view),
+                        },
                     ],
                 });
                 BakedGlass {
@@ -340,6 +349,7 @@ impl GlassRenderer {
                     radius,
                     half_depth: rz,
                     capsule: true,
+                    two_sided: false,
                     capsule_dims: [cap.radius as f32, (b.max_y - cap.radius).max(0.0) as f32],
                 }
             }
@@ -354,7 +364,7 @@ impl GlassRenderer {
                     size: wgpu::Extent3d {
                         width: nxy as u32,
                         height: nxy as u32,
-                        depth_or_array_layers: nz as u32,
+                        depth_or_array_layers: sdf.nz as u32,
                     },
                     mip_level_count: 1,
                     sample_count: 1,
@@ -379,7 +389,7 @@ impl GlassRenderer {
                     wgpu::Extent3d {
                         width: nxy as u32,
                         height: nxy as u32,
-                        depth_or_array_layers: nz as u32,
+                        depth_or_array_layers: sdf.nz as u32,
                     },
                 );
                 let vol_view = tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -403,6 +413,10 @@ impl GlassRenderer {
                             binding: 3,
                             resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
                         },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: wgpu::BindingResource::TextureView(&self.paint.view),
+                        },
                     ],
                 });
                 BakedGlass {
@@ -417,6 +431,7 @@ impl GlassRenderer {
                     radius,
                     half_depth: sdf.half_depth,
                     capsule: false,
+                    two_sided: sdf.two_sided,
                     capsule_dims: [0.0, 0.0],
                 }
             }
@@ -435,8 +450,53 @@ impl GlassRenderer {
         color_hex: &str,
         ink_hex: &str,
         eyes: &[SurfaceEye],
+        paint: Option<&SurfacePaint>,
         scale: f64,
     ) -> RenderedMaterial {
+        let (pixels, cx, cy, radius) = self.encode_render(
+            device, queue, shape_key, shape, view, color_hex, ink_hex, eyes, paint, scale,
+        );
+        let tgt = self.target.as_ref().unwrap();
+        let rgba = read_buffer_rgba(device, &tgt.readback_buf, pixels, tgt.bytes_per_row);
+        RenderedMaterial { rgba, size: pixels, cx, cy, radius }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn render_to_rgba_async(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        shape_key: &str,
+        shape: &MaterialShape<'_>,
+        view: ViewBasis,
+        color_hex: &str,
+        ink_hex: &str,
+        eyes: &[SurfaceEye],
+        paint: Option<&SurfacePaint>,
+        scale: f64,
+    ) -> RenderedMaterial {
+        let (pixels, cx, cy, radius) = self.encode_render(
+            device, queue, shape_key, shape, view, color_hex, ink_hex, eyes, paint, scale,
+        );
+        let tgt = self.target.as_ref().unwrap();
+        let rgba = read_buffer_rgba_async(device, &tgt.readback_buf, pixels, tgt.bytes_per_row).await;
+        RenderedMaterial { rgba, size: pixels, cx, cy, radius }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_render(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        shape_key: &str,
+        shape: &MaterialShape<'_>,
+        view: ViewBasis,
+        color_hex: &str,
+        ink_hex: &str,
+        eyes: &[SurfaceEye],
+        paint: Option<&SurfacePaint>,
+        scale: f64,
+    ) -> (u32, f64, f64, f64) {
         self.ensure_shape(device, queue, shape_key, shape, scale >= 1.4);
 
         let eye_z = shape.eye_z();
@@ -493,6 +553,9 @@ impl GlassRenderer {
             .or_else(|| parse_hex(DEFAULT_EYE_COLOR))
             .unwrap();
 
+        if let Some(paint) = paint {
+            self.paint.upload(queue, paint);
+        }
         let (pixels, cx, cy, radius) = {
             let baked = &self.shapes[shape_key];
             let pixels = ((2.0 * baked.radius * scale).ceil() as u32).clamp(MIN_PIXELS, MAX_PIXELS);
@@ -509,7 +572,12 @@ impl GlassRenderer {
                     ((2.0 * baked.radius) / pixels as f64) as f32,
                     if baked.capsule { 1.0 } else { 0.0 },
                 ],
-                capsule_dims: [baked.capsule_dims[0], baked.capsule_dims[1], 0.0, 0.0],
+                capsule_dims: [
+                    baked.capsule_dims[0],
+                    baked.capsule_dims[1],
+                    paint.map_or(-1.0, |_| paint_lod(2.0 * baked.radius / pixels as f64)),
+                    if baked.two_sided { 1.0 } else { 0.0 },
+                ],
                 color_pad: [(rgb[0] / 255.0) as f32, (rgb[1] / 255.0) as f32, (rgb[2] / 255.0) as f32, 0.0],
                 ink_pad: [(ink_rgb[0] / 255.0) as f32, (ink_rgb[1] / 255.0) as f32, (ink_rgb[2] / 255.0) as f32, 0.0],
                 eye_region0: eye_regions[0],
@@ -564,124 +632,6 @@ impl GlassRenderer {
             },
         );
         queue.submit(Some(enc.finish()));
-
-        let rgba = read_buffer_rgba(device, &tgt.readback_buf, pixels, tgt.bytes_per_row);
-        RenderedMaterial {
-            rgba,
-            size: pixels,
-            cx,
-            cy,
-            radius,
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn render_to_rgba_async(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        shape_key: &str,
-        shape: &MaterialShape<'_>,
-        view: ViewBasis,
-        color_hex: &str,
-        ink_hex: &str,
-        eyes: &[SurfaceEye],
-        scale: f64,
-    ) -> RenderedMaterial {
-        self.ensure_shape(device, queue, shape_key, shape, scale >= 1.4);
-
-        let eye_z = shape.eye_z();
-        let mut eye_regions = [[0.0f32; 4]; 2];
-        let mut eye_size = [0.0f32; 4];
-        for (slot, eye) in eyes.iter().take(2).enumerate() {
-            let region = socket_region(&eye.mark);
-            let ez = eye_z.get(slot).copied().unwrap_or(0.0);
-            eye_regions[slot] = [
-                (region.cx + eye.dx) as f32,
-                (region.cy + eye.dy) as f32,
-                region.span as f32,
-                (ez + SOCKET_RISE) as f32,
-            ];
-            eye_size[slot * 2] = region.w as f32;
-            eye_size[slot * 2 + 1] = (region.h * exposed_height(region.w, region.h)) as f32;
-            let key = socket_key(&eye.mark);
-            if self.uploaded_contours[slot] != key {
-                let tile = self
-                    .socket_tiles
-                    .entry(key.clone())
-                    .or_insert_with(|| socket_tile(&eye.mark));
-                queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &self.eye_tex,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d { x: slot as u32 * SOCKET_TILE, y: 0, z: 0 },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    tile,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(SOCKET_TILE),
-                        rows_per_image: Some(SOCKET_TILE),
-                    },
-                    wgpu::Extent3d { width: SOCKET_TILE, height: SOCKET_TILE, depth_or_array_layers: 1 },
-                );
-                self.uploaded_contours[slot] = key;
-            }
-        }
-
-        let rgb: Rgb = parse_hex(color_hex).or_else(|| parse_hex(DEFAULT_COLOR)).unwrap();
-        let ink_rgb: Rgb = parse_hex(ink_hex).or_else(|| parse_hex(DEFAULT_EYE_COLOR)).unwrap();
-        let (pixels, cx, cy, radius) = {
-            let baked = &self.shapes[shape_key];
-            let pixels = ((2.0 * baked.radius * scale).ceil() as u32).clamp(MIN_PIXELS, MAX_PIXELS);
-            let uniforms = GlassUniforms {
-                view_col0: [view.c_y as f32, (view.s_y * view.s_p) as f32, (-view.s_y * view.c_p) as f32, 0.0],
-                view_col1: [0.0, view.c_p as f32, view.s_p as f32, 0.0],
-                view_col2: [view.s_y as f32, (-view.c_y * view.s_p) as f32, view.facing as f32, 0.0],
-                box_min_radius: [baked.box_min[0], baked.box_min[1], baked.box_min[2], baked.radius as f32],
-                box_span_halfd: [baked.box_span[0], baked.box_span[1], baked.box_span[2], baked.half_depth as f32],
-                pivot_bottomy: [baked.cx as f32, baked.cy as f32, 0.0, baked.bottom_y as f32],
-                voxel_pix_cap: [baked.voxel_step[0], baked.voxel_step[1], ((2.0 * baked.radius) / pixels as f64) as f32, if baked.capsule { 1.0 } else { 0.0 }],
-                capsule_dims: [baked.capsule_dims[0], baked.capsule_dims[1], 0.0, 0.0],
-                color_pad: [(rgb[0] / 255.0) as f32, (rgb[1] / 255.0) as f32, (rgb[2] / 255.0) as f32, 0.0],
-                ink_pad: [(ink_rgb[0] / 255.0) as f32, (ink_rgb[1] / 255.0) as f32, (ink_rgb[2] / 255.0) as f32, 0.0],
-                eye_region0: eye_regions[0],
-                eye_region1: eye_regions[1],
-                eye_size,
-            };
-            queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
-            (pixels, baked.cx, baked.cy, baked.radius)
-        };
-
-        self.ensure_target(device, pixels);
-        let tgt = self.target.as_ref().unwrap();
-        let baked = &self.shapes[shape_key];
-        let mut enc = device.create_command_encoder(&Default::default());
-        {
-            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("glass_pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &tgt.target_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
-                })],
-                depth_stencil_attachment: None,
-                ..Default::default()
-            });
-            rp.set_pipeline(&self.pipeline);
-            rp.set_bind_group(0, &baked.bind_group, &[]);
-            rp.draw(0..3, 0..1);
-        }
-        enc.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo { texture: &tgt.target_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &tgt.readback_buf,
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(tgt.bytes_per_row), rows_per_image: Some(pixels) },
-            },
-            wgpu::Extent3d { width: pixels, height: pixels, depth_or_array_layers: 1 },
-        );
-        queue.submit(Some(enc.finish()));
-        let rgba = crate::fluffy::renderer::read_buffer_rgba_async(device, &tgt.readback_buf, pixels, tgt.bytes_per_row).await;
-        RenderedMaterial { rgba, size: pixels, cx, cy, radius }
+        (pixels, cx, cy, radius)
     }
 }

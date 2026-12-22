@@ -312,6 +312,26 @@ pub fn paint_ribbon_on_pixmap(
     pixmap.fill_path(&path, &paint, FillRule::Winding, transform, None);
 }
 
+/// Fill a feature or the mouth.
+pub fn paint_loops_on_pixmap(pixmap: &mut Pixmap, loops: &[Vec<[f64; 2]>], fill: &str, tf: Transform) {
+    let mut pb = PathBuilder::new();
+    for pts in loops {
+        for (i, p) in pts.iter().enumerate() {
+            if i == 0 {
+                pb.move_to(p[0] as f32, p[1] as f32);
+            } else {
+                pb.line_to(p[0] as f32, p[1] as f32);
+            }
+        }
+        pb.close();
+    }
+    if let Some(path) = pb.finish() {
+        let mut paint = Paint { anti_alias: true, ..Default::default() };
+        paint.set_color(hex_to_sk_color(fill, DEFAULT_COLOR));
+        pixmap.fill_path(&path, &paint, FillRule::Winding, tf, None);
+    }
+}
+
 /// Paint a flat AvatarFrame onto a `size x size` pixmap covering the `0 0 100 100` viewBox
 /// (or a custom viewBox square `(origin_x, origin_y, span)`).
 pub fn paint_flat_frame(
@@ -359,6 +379,11 @@ pub fn paint_flat_frame(
                 let m = mat_mul(frame.root, *matrix);
                 let tf = matrix_to_skia(m, scale, off_x, off_y);
                 paint_eye_on_pixmap(&mut pixmap, mark, ink_color, tf);
+            }
+            FrameShape::Paint { matrix, loops, fill, .. } => {
+                let m = mat_mul(frame.root, *matrix);
+                let tf = matrix_to_skia(m, scale, off_x, off_y);
+                paint_loops_on_pixmap(&mut pixmap, loops, fill, tf);
             }
             FrameShape::Ribbon { d, matrix, gradient, points, .. } => {
                 let m = mat_mul(frame.root, *matrix);

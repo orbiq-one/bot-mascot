@@ -30,7 +30,8 @@ impl<'a> MaterialShape<'a> {
                 .parts
                 .iter()
                 .map(|p| p.depth / 2.0)
-                .fold(0.5f64, f64::max),
+                .fold(0.5f64, f64::max)
+                + v.max_relief(),
         }
     }
 

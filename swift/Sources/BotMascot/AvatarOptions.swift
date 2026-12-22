@@ -1,3 +1,5 @@
+import Foundation
+
 /// The surface of a bot mascot.
 public enum BotMaterial: String, CaseIterable, Encodable, Sendable {
     case flat, fluffy, glass, matte, metal, soft
@@ -13,9 +15,45 @@ public enum BotMood: String, CaseIterable, Encodable, Sendable {
     case neutral, happy
 }
 
-struct AvatarOptions: Encodable, Equatable, Sendable {
-    let shape: String
+/// How much of an avatar with features is drawn.
+public enum BotDetail: String, CaseIterable, Encodable, Sendable {
+    /// Everything in the definition.
+    case full
+    /// The body and eyes alone.
+    case simple
+}
+
+/// Which avatar to draw.
+enum AvatarSource: Equatable, Sendable {
+    /// The ID of a built-in avatar.
+    case shape(String)
+    /// An avatar definition in JSON, version 1 or 2.
+    case definition(String)
+}
+
+struct AvatarOptions: Equatable, Sendable {
+    let source: AvatarSource
     let material: BotMaterial
     let color: String?
     let size: Int
+    var detail: BotDetail = .full
+
+    /// The options as the native library reads them.
+    func json() throws -> Data {
+        var fields: [String: Any] = [
+            "material": material.rawValue, "size": size, "detail": detail.rawValue,
+        ]
+        fields["color"] = color
+        switch source {
+        case .shape(let id):
+            fields["shape"] = id
+        case .definition(let text):
+            do {
+                fields["definition"] = try JSONSerialization.jsonObject(with: Data(text.utf8))
+            } catch {
+                throw AvatarRenderError("invalid definition: not valid JSON")
+            }
+        }
+        return try JSONSerialization.data(withJSONObject: fields)
+    }
 }

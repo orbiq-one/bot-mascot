@@ -32,6 +32,8 @@ export interface GlassSdfDataHandle {
     readonly bottomY: number;
     readonly radius: number;
     readonly halfDepth: number;
+    /** The field spans both sides of the body instead of mirroring the front. */
+    readonly twoSided: boolean;
     free(): void;
 }
 export type EyeMarkJson = {
@@ -66,6 +68,7 @@ export type OverlayShapeJson = {
     d: string;
     evenOdd: boolean;
     matrix: [number, number, number, number, number, number];
+    capsule?: [number, number];
 } | {
     kind: 'ribbon';
     d: string;
@@ -87,6 +90,15 @@ export interface MaterialFramePayload {
     view: [number, number, number, number, number, number, number, number, number];
     surfaceScale: number;
     eyes: MaterialEyeInfo[];
+    /** Names the features and mouth to project onto the front; absent when there are none. */
+    paintKey?: string;
+    /** x, y, half width, sag, opening and lip radius of the mouth. */
+    mouth?: [number, number, number, number, number, number];
+    /** Draw a state mark of this radius and half height around the origin instead of the body. */
+    capsule?: {
+        radius: number;
+        halfHeight: number;
+    };
     backShapes: OverlayShapeJson[];
     frontShapes: OverlayShapeJson[];
 }
@@ -94,6 +106,14 @@ export interface WasmMaterialSource {
     buildFluffyMesh(cell: number): FluffyMeshDataHandle;
     bakeGlassSdf(hiRes: boolean): GlassSdfDataHandle;
     bakeMetalSdf(hiRes: boolean): GlassSdfDataHandle;
+    /** The drawing behind the last frame's `paintKey`: `[side, color, path][]`, bottom first; side 0 is the front. */
+    paintLayersJson(): string;
+}
+export type GpuMaterial = 'fluffy' | 'glass' | 'matte' | 'metal';
+/** What the GPU materials need from the WASM module besides an avatar. */
+export interface MaterialBindings {
+    dyeRampRgba(colorHex: string): Uint8Array;
+    buildCapsuleMesh(radius: number, halfHeight: number, cell: number): FluffyMeshDataHandle;
 }
 export declare class SharedWebGLRenderer {
     readonly canvas: HTMLCanvasElement;
@@ -115,33 +135,37 @@ export declare class SharedWebGLRenderer {
     private socketCache;
     private uploadedContours;
     private uploadedDye;
+    private noField;
+    private marks;
+    private paintMaps;
+    private paintCanvas;
     private metalEyeRegions;
     static tryCreate(): SharedWebGLRenderer | null;
     private constructor();
+    /** Bind a frame's features and mouth to a texture unit; the mip level to read, or -1 without any. */
+    private bindPaint;
+    private drawPaint;
     private uploadEyes;
     private ensureFluffyGeo;
+    /** A capsule's distance is computed in the shader, so there is nothing to bake. */
+    private capsuleGeo;
+    /** Draw an avatar, or the capsule a frame asks for, in one of the GPU materials. */
+    render(material: GpuMaterial, source: WasmMaterialSource, wasm: MaterialBindings, frame: MaterialFramePayload, scale: number): {
+        cx: number;
+        cy: number;
+        radius: number;
+        pixels: number;
+    };
+    /** A dot or bar in the avatar's material. Marks face front, so one drawing serves every frame. */
+    private markSprite;
+    /** Paint a mark under the context's transform; false when it isn't a dot or bar. */
+    paintMark(ctx: CanvasRenderingContext2D, mark: Extract<OverlayShapeJson, {
+        kind: 'mark';
+    }>, material: GpuMaterial, source: WasmMaterialSource, wasm: MaterialBindings, body: MaterialFramePayload, scale: number): boolean;
     private ensureGlassGeo;
-    renderFluffy(source: WasmMaterialSource, dyeRampFn: (hex: string) => Uint8Array, frame: MaterialFramePayload, scale: number, finish?: 'fluffy' | 'matte'): {
-        cx: number;
-        cy: number;
-        radius: number;
-        pixels: number;
-    };
-    renderGlass(source: WasmMaterialSource, frame: MaterialFramePayload, scale: number): {
-        cx: number;
-        cy: number;
-        radius: number;
-        pixels: number;
-    };
-    renderMetal(source: WasmMaterialSource, frame: MaterialFramePayload, scale: number): {
-        cx: number;
-        cy: number;
-        radius: number;
-        pixels: number;
-    };
+    private renderFluffy;
+    private renderGlass;
+    private renderMetal;
 }
-export declare function compositeMaterialToCanvas(glRenderer: SharedWebGLRenderer, targetCanvas: HTMLCanvasElement, frame: MaterialFramePayload, coat: {
-    cx: number;
-    cy: number;
-    radius: number;
-}, pixels: number): void;
+/** Draw a frame in a GPU material: the body, and whatever goes behind and in front of it. */
+export declare function paintMaterialFrame(glRenderer: SharedWebGLRenderer, targetCanvas: HTMLCanvasElement, material: GpuMaterial, source: WasmMaterialSource, wasm: MaterialBindings, frame: MaterialFramePayload, pixels: number): void;

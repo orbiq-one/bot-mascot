@@ -420,6 +420,28 @@ fn merge_mesh(g: &Grid, vertices: &[f64], indices: &[u32], cell: f64) -> (Vec<f6
     (merged, triangles)
 }
 
+/// Lift the front of a finished surface by the volume's raised features, tilting its normals to match.
+fn raise_front(vertices: &mut [f64], vol: &Volume) {
+    const REACH: f64 = 0.4;
+    for v in vertices.as_chunks_mut::<6>().0 {
+        let [x, y, z, nx, ny, nz] = *v;
+        // Ease in from the side of the body, which has no front to lift.
+        let front = (nz / 0.25).clamp(0.0, 1.0);
+        if z <= 0.0 || front == 0.0 {
+            continue;
+        }
+        let slope = |dx: f64, dy: f64| {
+            (vol.relief(x + dx, y + dy) - vol.relief(x - dx, y - dy)) / (2.0 * REACH) * front
+        };
+        v[2] = z + front * vol.relief(x, y);
+        let tilted = [nx - nz * slope(REACH, 0.0), ny - nz * slope(0.0, REACH), nz];
+        let len = (tilted[0].powi(2) + tilted[1].powi(2) + tilted[2].powi(2)).sqrt();
+        for (n, t) in v[3..].iter_mut().zip(tilted) {
+            *n = t / len;
+        }
+    }
+}
+
 fn scatter_roots(vertices: &[f64], indices: &[u32]) -> Vec<f32> {
     let mut seed: u32 = 51821;
     let mut rand = || -> f64 {
@@ -585,8 +607,17 @@ pub fn build_mesh(shape: &MaterialShape<'_>, options: MeshOptions) -> FluffyMesh
         }
     }
     let (full_verts, mut full_indices, turned) = surface_nets(&grid);
+    let raise = |verts: &mut [f64]| {
+        if let MaterialShape::Volume(vol) = shape
+            && vol.max_relief() > 0.0
+        {
+            raise_front(verts, vol);
+        }
+    };
     let roots = if options.roots {
-        scatter_roots(&full_verts, &full_indices)
+        let mut raised = full_verts.clone();
+        raise(&mut raised);
+        scatter_roots(&raised, &full_indices)
     } else {
         Vec::new()
     };
@@ -596,6 +627,7 @@ pub fn build_mesh(shape: &MaterialShape<'_>, options: MeshOptions) -> FluffyMesh
     } else {
         (full_verts, full_indices)
     };
+    raise(&mut vertices);
     let coarse = IndexRange {
         start: 0,
         count: indices.len() as u32,

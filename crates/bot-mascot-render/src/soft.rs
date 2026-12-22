@@ -5,8 +5,9 @@
 //! thickness, then a 16-tap key-light integral. Frames only blit the result.
 
 use bot_mascot_core::color::{parse_hex, Rgb};
-use bot_mascot_core::path::{flatten_path, inside_row, parse_path, Point};
+use bot_mascot_core::path::{flatten_path, inside_row, parse_path, place_path, serialize_path, Point};
 use bot_mascot_core::volume::inside_distance;
+use bot_mascot_core::Box2D;
 
 /// Sprite edge in pixels; maps the `0 0 100 100` viewBox.
 pub const SPRITE_SIZE: usize = 200;
@@ -254,6 +255,25 @@ pub fn soft_sprite(d: &str, color: &str, material: &SoftMaterial, size: usize, l
     let polys = flatten_path(&parse_path(d, false).ok()?);
     let field = build_field(&polys, size);
     Some(shade(&field, rgb, material, light_angle))
+}
+
+/// A state mark placed in the sprite's viewBox, and the area the whole sprite then covers in the
+/// mark's units. Round marks get one stroke width, so a dot and the bar above it shade alike.
+pub fn soft_mark(d: &str, b: Box2D, round: bool) -> Option<(String, Box2D)> {
+    const STROKE: f64 = 36.0;
+    const FIT: f64 = 88.0;
+    let fit = FIT / b.w.max(b.h);
+    let k = if round { fit.min(STROKE / b.w) } else { fit };
+    if !(k > 0.0 && k.is_finite()) {
+        return None;
+    }
+    let (cx, cy) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+    let placed = place_path(&parse_path(d, false).ok()?, [cx, cy], k, [50.0, 50.0]);
+    let side = 100.0 / k;
+    Some((
+        serialize_path(&placed),
+        Box2D { x: cx - side / 2.0, y: cy - side / 2.0, w: side, h: side },
+    ))
 }
 
 fn shade(field: &Field, color: Rgb, m: &SoftMaterial, light_angle: f64) -> SoftSprite {

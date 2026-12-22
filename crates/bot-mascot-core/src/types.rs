@@ -1,7 +1,9 @@
-//! Core types for the Open Bot Avatar contract v1 and renderer options.
+//! Core types for the avatar definition (Open Bot Avatar contract v1, and v2 with details) and
+//! renderer options.
 
 use crate::motion::AvatarStateDefinition;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -17,6 +19,44 @@ pub struct AvatarBody {
     pub path: String,
 }
 
+/// The palette entry, and feature fill, that stands for the body's own color.
+pub const BODY_FILL: &str = "body";
+
+/// A colored shape on the body's front surface.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AvatarFeature {
+    pub id: String,
+    pub path: String,
+    /// A palette name, or `body`.
+    pub fill: String,
+    /// How far it stands out from what it sits on, in viewBox units.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub raise: f64,
+}
+
+/// A mouth the engine draws and animates with the mood, like the eyes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AvatarMouth {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+}
+
+/// What a v2 definition adds to v1. The body and eyes are a complete avatar without it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct AvatarDetails {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub palette: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<AvatarFeature>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mouth: Option<AvatarMouth>,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AvatarDefinition {
     pub version: u8,
@@ -24,6 +64,8 @@ pub struct AvatarDefinition {
     pub name: String,
     pub body: AvatarBody,
     pub eyes: AvatarEyes,
+    #[serde(flatten)]
+    pub details: AvatarDetails,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -192,6 +234,26 @@ pub struct Box2D {
     pub h: f64,
 }
 
+/// Whether a v2 definition's features and mouth are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AvatarDetail {
+    #[default]
+    Full,
+    /// Body and eyes only.
+    Simple,
+}
+
+impl AvatarDetail {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "full" => Some(AvatarDetail::Full),
+            "simple" => Some(AvatarDetail::Simple),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct RenderOptions {
     pub color: Option<String>,
@@ -207,6 +269,7 @@ pub struct RenderOptions {
     pub state_age: Option<f64>,
     pub motion_blend: Option<AvatarMotionBlend>,
     pub reduced_motion: bool,
+    pub detail: AvatarDetail,
 }
 
 #[derive(Debug, Clone, PartialEq)]

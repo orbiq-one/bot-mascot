@@ -76,7 +76,7 @@ private final class NativeAvatar {
 
     init(_ options: AvatarOptions) throws {
         self.options = options
-        let json = try encoder.encode(options)
+        let json = try options.json()
         var error = [UInt8](repeating: 0, count: 512)
         let handle = json.withUnsafeBytes { bytes in
             mascot_v1_new(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &error)

@@ -1,10 +1,10 @@
 /**
  * Drop-in `mountAvatar` TypeScript wrapper backed by `bot-mascot-wasm`.
- * Uses Canvas2D for `flat` and a shared WebGL2 shader driver for `fluffy` and `glass`.
+ * Uses Canvas2D for `flat` and `soft`, and a shared WebGL2 shader driver for the other materials.
  */
 import {
   SharedWebGLRenderer,
-  compositeMaterialToCanvas,
+  paintMaterialFrame,
   type FluffyMeshDataHandle,
   type GlassSdfDataHandle,
   type MaterialFramePayload,
@@ -13,22 +13,41 @@ import {
 export type AvatarState = 'idle' | 'thinking' | 'working' | 'waiting' | 'blocked' | 'done';
 export type AvatarMood = 'neutral' | 'happy';
 
+export interface AvatarFeature {
+  id: string;
+  path: string;
+  /** A `palette` name, or `body`. */
+  fill: string;
+  /** How far it stands out from what it sits on, 0..8 viewBox units. */
+  raise?: number;
+}
+
 export interface AvatarDefinition {
-  version: 1;
+  /** 2 allows `palette`, `features` and `mouth`. */
+  version: 1 | 2;
   id: string;
   name: string;
   body: { path: string };
   eyes: { x: number; y: number; spacing: number; scale: number };
+  /** Named hex colors; `body` is the avatar's own color, used when no `color` option is given. */
+  palette?: Record<string, string>;
+  features?: AvatarFeature[];
+  mouth?: { x: number; y: number; width: number };
 }
 
+/** `simple` draws the body and eyes alone. */
+export type AvatarDetail = 'full' | 'simple';
+
 export interface MaterialToken {
-  readonly id: 'fluffy' | 'glass' | 'matte' | 'metal';
+  readonly id: 'fluffy' | 'glass' | 'matte' | 'metal' | 'soft';
 }
 
 export const fluffy: MaterialToken = Object.freeze({ id: 'fluffy' });
 export const glass: MaterialToken = Object.freeze({ id: 'glass' });
 export const matte: MaterialToken = Object.freeze({ id: 'matte' });
 export const metal: MaterialToken = Object.freeze({ id: 'metal' });
+/** Shaded from within, always seen from the front. */
+export const soft: MaterialToken = Object.freeze({ id: 'soft' });
 export type AvatarMaterial = 'flat' | MaterialToken;
 
 export interface AvatarOptions {
@@ -45,6 +64,7 @@ export interface AvatarOptions {
   reducedMotion?: boolean | 'system';
   material?: AvatarMaterial;
   still?: boolean;
+  detail?: AvatarDetail;
   label?: string;
 }
 
@@ -63,6 +83,7 @@ export interface WasmAvatarHandle {
   setView(hasView: boolean, yaw: number, pitch: number): void;
   setReducedMotion(reduced: boolean): void;
   setMaterial(material: string): void;
+  setDetail(detail?: string): void;
   renderSvg(timeS: number): string;
   stepAndPaintFlat(
     renderer: unknown,
@@ -78,6 +99,7 @@ export interface WasmAvatarHandle {
   buildFluffyMesh(cell: number): FluffyMeshDataHandle;
   bakeGlassSdf(hiRes: boolean): GlassSdfDataHandle;
   bakeMetalSdf(hiRes: boolean): GlassSdfDataHandle;
+  paintLayersJson(): string;
   stepMaterialFrameJson(
     nowMs: number,
     timeS: number,
@@ -102,6 +124,7 @@ export interface WasmAvatarHandle {
 }
 
 export interface WasmBindings {
+  buildCapsuleMesh(radius: number, halfHeight: number, cell: number): FluffyMeshDataHandle;
   avatarSilhouetteJson(shape: string): string;
   dyeRampRgba(colorHex: string): Uint8Array;
   pointerGaze(
@@ -131,7 +154,7 @@ function getWebGLRenderer(): SharedWebGLRenderer | null {
   return sharedWebGL;
 }
 
-function materialNameOf(m: AvatarMaterial | undefined): 'flat' | 'fluffy' | 'glass' | 'matte' | 'metal' {
+function materialNameOf(m: AvatarMaterial | undefined): 'flat' | MaterialToken['id'] {
   if (!m || m === 'flat') return 'flat';
   return m.id;
 }
@@ -195,6 +218,7 @@ export function mountAvatar(
     handle.setView(opts.view !== undefined, opts.view?.yaw ?? 0, opts.view?.pitch ?? 0);
     handle.setReducedMotion(resolveReduced(opts.reducedMotion));
     handle.setMaterial(materialNameOf(opts.material));
+    handle.setDetail(opts.detail);
   };
   syncOptions(false);
 
@@ -294,7 +318,7 @@ export function mountAvatar(
       ty = g[1];
     }
 
-    if (mat === 'flat' || opts.depth === 0) {
+    if (mat === 'flat' || mat === 'soft' || opts.depth === 0) {
       if (canvas.parentElement !== element) element.replaceChildren(canvas);
       handle.stepAndPaintFlat(
         sharedRenderer,
@@ -322,14 +346,7 @@ export function mountAvatar(
             pixels,
           ),
         ) as MaterialFramePayload;
-        const scale = pixels / 100;
-        const coat =
-          mat === 'fluffy' || mat === 'matte'
-            ? glr.renderFluffy(handle, wasm.dyeRampRgba, frame, scale, mat)
-            : mat === 'metal'
-              ? glr.renderMetal(handle, frame, scale)
-              : glr.renderGlass(handle, frame, scale);
-        compositeMaterialToCanvas(glr, canvas, frame, coat, pixels);
+        paintMaterialFrame(glr, canvas, mat, handle, wasm, frame, pixels);
       } else {
         handle.stepAndPaintFlat(
           sharedRenderer,

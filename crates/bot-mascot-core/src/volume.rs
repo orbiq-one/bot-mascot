@@ -107,6 +107,68 @@ pub struct Volume {
     pub eye_z: [f64; 2],
     pub eye_scale: f64,
     pub eye_planes: [EyePlane; 2],
+    relief: Vec<ReliefPiece>,
+    max_relief: f64,
+}
+
+/// A raised feature: the front surface swells inside its outline.
+#[derive(Debug, Clone)]
+struct ReliefPiece {
+    filled: EdgeBands,
+    index: EdgeIndex,
+    raise: f64,
+    /// Distance from the outline over which it rises to its full height.
+    rim: f64,
+}
+
+impl Volume {
+    /// This volume with raised outlines `(polys, raise)` on its front, each on top of the earlier ones.
+    pub fn with_relief(&self, raised: &[(&[Vec<Point>], f64)]) -> Volume {
+        let mut out = self.clone();
+        out.relief = raised
+            .iter()
+            .filter(|(_, raise)| *raise > 0.0)
+            .map(|&(polys, raise)| {
+                let b = bounds(polys);
+                let index = EdgeIndex::new(polys, b);
+                let half = grid_thickness(polys, b, 0.6, &index) / 2.0;
+                ReliefPiece {
+                    filled: EdgeBands::new(polys),
+                    index,
+                    raise,
+                    rim: half.min(1.0 + 1.5 * raise).max(0.5),
+                }
+            })
+            .collect();
+        out.max_relief = out.relief.iter().map(|p| p.raise).sum();
+        let lifts = self.eye_planes.map(|eye| out.relief(eye.x, eye.y));
+        for (z, lift) in out.eye_z.iter_mut().zip(lifts) {
+            *z += lift;
+        }
+        out
+    }
+
+    /// How far raised features lift the front surface at `(x, y)`.
+    pub fn relief(&self, x: f64, y: f64) -> f64 {
+        self.relief
+            .iter()
+            .filter(|p| p.filled.winding(x, y) != 0)
+            .map(|p| {
+                let t = (p.index.distance(x, y) / p.rim).min(1.0);
+                p.raise * (t * std::f64::consts::FRAC_PI_2).sin()
+            })
+            .sum()
+    }
+
+    /// An upper bound of [`Volume::relief`].
+    pub fn max_relief(&self) -> f64 {
+        self.max_relief
+    }
+
+    /// Height of the front surface at `(x, y)`, over all parts; 0 outside the body.
+    pub fn front_height(&self, x: f64, y: f64) -> f64 {
+        self.parts.iter().map(|p| p.height(x, y)).fold(0.0, f64::max)
+    }
 }
 
 pub const MAX_PART_DEPTH: f64 = 30.0;
@@ -1080,6 +1142,8 @@ pub fn build_volume(def: &AvatarDefinition, volume: f64, body: Option<&BodyAnaly
         eye_z,
         eye_scale,
         eye_planes,
+        relief: Vec::new(),
+        max_relief: 0.0,
     }
 }
 

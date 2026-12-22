@@ -5,10 +5,11 @@ use crate::fluffy::dye::{dye_ramp, DYE_RAMP_SIZE};
 use crate::fluffy::mesh::{
     build_mesh, fluffy_detail, roots_in, IndexRange, MeshOptions, MESH_CELLS, ROOT_PASSES, STEP,
 };
+use crate::paint::{paint_lod, PaintTexture};
 use crate::shape::MaterialShape;
 use crate::socket::{exposed_height, socket_key, socket_region, socket_tile, SOCKET_TILE};
 use bot_mascot_core::color::{parse_hex, Rgb};
-use bot_mascot_core::{SurfaceEye, ViewBasis, DEFAULT_COLOR, DEFAULT_EYE_COLOR};
+use bot_mascot_core::{SurfaceEye, SurfacePaint, ViewBasis, DEFAULT_COLOR, DEFAULT_EYE_COLOR};
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
 use wgpu::util::DeviceExt;
@@ -31,6 +32,8 @@ struct FluffyUniforms {
     eye_region0: [f32; 4],
     eye_region1: [f32; 4],
     eye_size: [f32; 4],
+    mouth: [f32; 4],
+    mouth_open: [f32; 4],
     pass_info: [u32; 4],
 }
 
@@ -86,7 +89,7 @@ fn root_volume(side: usize) -> Vec<u8> {
     roots
 }
 
-fn downsample_rgba_2d(src: &[u8], w: u32, h: u32) -> (Vec<u8>, u32, u32) {
+pub(crate) fn downsample_rgba_2d(src: &[u8], w: u32, h: u32) -> (Vec<u8>, u32, u32) {
     let nw = (w / 2).max(1);
     let nh = (h / 2).max(1);
     let mut dst = vec![0u8; (nw * nh * 4) as usize];
@@ -156,6 +159,7 @@ pub struct FluffyRenderer {
     uniform_stride: u32,
     eye_tex: wgpu::Texture,
     dye_tex: wgpu::Texture,
+    paint: PaintTexture,
     geometries: HashMap<String, GpuGeometry>,
     socket_tiles: HashMap<String, Vec<u8>>,
     uploaded_contours: [String; 2],
@@ -323,6 +327,8 @@ impl FluffyRenderer {
             view_formats: &[],
         });
 
+        let paint = PaintTexture::new(device);
+
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("fluffy_bgl"),
             entries: &[
@@ -390,6 +396,7 @@ impl FluffyRenderer {
                     },
                     count: None,
                 },
+                PaintTexture::layout_entry(7),
             ],
         });
 
@@ -438,6 +445,10 @@ impl FluffyRenderer {
                     resource: wgpu::BindingResource::TextureView(
                         &dye_tex.create_view(&wgpu::TextureViewDescriptor::default()),
                     ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&paint.view),
                 },
             ],
         });
@@ -567,6 +578,7 @@ impl FluffyRenderer {
             uniform_stride,
             eye_tex,
             dye_tex,
+            paint,
             geometries: HashMap::new(),
             socket_tiles: HashMap::new(),
             uploaded_contours: [String::new(), String::new()],
@@ -709,11 +721,12 @@ impl FluffyRenderer {
         color_hex: &str,
         ink_hex: &str,
         eyes: &[SurfaceEye],
+        paint: Option<&SurfacePaint>,
         scale: f64,
         finish: FluffyFinish,
     ) -> RenderedMaterial {
         let (pixels, cx, cy, radius) = self.encode_render(
-            device, queue, shape_key, shape, view, color_hex, ink_hex, eyes, scale, finish,
+            device, queue, shape_key, shape, view, color_hex, ink_hex, eyes, paint, scale, finish,
         );
         let tgt = self.target.as_ref().unwrap();
         let rgba = read_buffer_rgba(device, &tgt.readback_buf, pixels, tgt.bytes_per_row);
@@ -731,11 +744,12 @@ impl FluffyRenderer {
         color_hex: &str,
         ink_hex: &str,
         eyes: &[SurfaceEye],
+        paint: Option<&SurfacePaint>,
         scale: f64,
         finish: FluffyFinish,
     ) -> RenderedMaterial {
         let (pixels, cx, cy, radius) = self.encode_render(
-            device, queue, shape_key, shape, view, color_hex, ink_hex, eyes, scale, finish,
+            device, queue, shape_key, shape, view, color_hex, ink_hex, eyes, paint, scale, finish,
         );
         let tgt = self.target.as_ref().unwrap();
         let rgba = read_buffer_rgba_async(device, &tgt.readback_buf, pixels, tgt.bytes_per_row).await;
@@ -753,6 +767,7 @@ impl FluffyRenderer {
         color_hex: &str,
         ink_hex: &str,
         eyes: &[SurfaceEye],
+        paint: Option<&SurfacePaint>,
         scale: f64,
         finish: FluffyFinish,
     ) -> (u32, f64, f64, f64) {
@@ -821,6 +836,15 @@ impl FluffyRenderer {
             self.uploaded_dye = color_hex.to_string();
         }
 
+        if let Some(paint) = paint {
+            self.paint.upload(queue, paint);
+        }
+        let (mouth, mouth_open) = paint.and_then(|p| p.mouth).map_or(([0.0; 4], [0.0; 4]), |m| {
+            (
+                [m.x as f32, m.y as f32, m.half as f32, m.sag as f32],
+                [m.open as f32, m.r as f32, 0.0, 0.0],
+            )
+        });
         let (pixels, cx, cy, radius, base_uniforms) = {
             let geom = &self.geometries[shape_key];
             let pixels = ((2.0 * geom.radius * scale).ceil() as u32).clamp(MIN_PIXELS, MAX_PIXELS);
@@ -836,10 +860,12 @@ impl FluffyRenderer {
                     (rgb[2] / 255.0) as f32,
                     (ROOT_PASSES as f32) / (detail.strand_passes as f32),
                 ],
-                ink_flags: [(ink_rgb[0] / 255.0) as f32, (ink_rgb[1] / 255.0) as f32, (ink_rgb[2] / 255.0) as f32, 0.0],
+                ink_flags: [(ink_rgb[0] / 255.0) as f32, (ink_rgb[1] / 255.0) as f32, (ink_rgb[2] / 255.0) as f32, paint.map_or(-1.0, |_| paint_lod(2.0 * geom.radius / pixels as f64))],
                 eye_region0: eye_regions[0],
                 eye_region1: eye_regions[1],
                 eye_size,
+                mouth,
+                mouth_open,
                 pass_info: [0, if detail.fewer_reads { 1 } else { 0 }, finish.uniform(), 0],
             };
             (pixels, geom.cx, geom.cy, geom.radius, base)

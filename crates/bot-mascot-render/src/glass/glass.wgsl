@@ -8,7 +8,7 @@ struct Uniforms {
     box_span_halfd: vec4<f32>,    // xyz = boxSpan, w = halfDepth
     pivot_bottomy: vec4<f32>,     // xyz = pivot, w = bottomY
     voxel_pix_cap: vec4<f32>,     // xy = voxelStep, z = pixelSize, w = isCapsule (0.0 or 1.0)
-    capsule_dims: vec4<f32>,      // xy = capsuleDims, zw = unused
+    capsule_dims: vec4<f32>,      // xy = capsuleDims, z = paint map mip level (-1 = no paint), w = field spans both sides (0.0 or 1.0)
     color_pad: vec4<f32>,         // xyz = color
     ink_pad: vec4<f32>,           // xyz = ink
     eye_region0: vec4<f32>,
@@ -20,6 +20,7 @@ struct Uniforms {
 @group(0) @binding(1) var volume_field: texture_3d<f32>;
 @group(0) @binding(2) var eye_field: texture_2d<f32>;
 @group(0) @binding(3) var linear_sampler: sampler;
+@group(0) @binding(4) var paint_tex: texture_2d<f32>;
 
 const FAR: f32 = 3.8;
 const IOR: f32 = 1.50;
@@ -50,7 +51,7 @@ fn map_sdf(p: vec3<f32>) -> f32 {
         q.y = q.y - clamp(q.y, -u.capsule_dims.y, u.capsule_dims.y);
         return length(q) - u.capsule_dims.x;
     }
-    let q = vec3<f32>(p.x, p.y, abs(p.z));
+    let q = vec3<f32>(p.x, p.y, select(abs(p.z), p.z, u.capsule_dims.w > 0.5));
     let box_min = u.box_min_radius.xyz;
     let box_span = u.box_span_halfd.xyz;
     let box_max = box_min + box_span;
@@ -66,6 +67,18 @@ fn map_sdf(p: vec3<f32>) -> f32 {
         return max(-sd_inside_pos, 0.0) + out_dist;
     }
     return -sd_inside_pos;
+}
+
+// Features and mouth, projected along z (premultiplied sRGB): the map's left half onto the front,
+// its right half, which has only the parts colored as a whole, onto the back.
+fn surface_paint(p: vec3<f32>) -> vec4<f32> {
+    if (u.capsule_dims.z < 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let uv = vec2<f32>(clamp(p.x, 1.0, 99.0) / 200.0, p.y / 100.0);
+    let front = textureSampleLevel(paint_tex, linear_sampler, uv, u.capsule_dims.z);
+    let back = textureSampleLevel(paint_tex, linear_sampler, uv + vec2<f32>(0.5, 0.0), u.capsule_dims.z);
+    return mix(back, front, smoothstep(0.0, 0.6, p.z));
 }
 
 fn calc_normal_stride(p: vec3<f32>, mult: f32) -> vec3<f32> {
@@ -423,6 +436,15 @@ fn trace_ray(
         0.28,
         0.98,
     );
+
+    // Features are enamel on the glass: opaque and softly lit, under the same reflections.
+    let paint = surface_paint(p1);
+    if (paint.a > 0.002) {
+        let lit = 0.62 + 0.38 * clamp(dot(n1_s, normalize(vec3<f32>(-0.40, -0.65, 0.65))), 0.0, 1.0);
+        let enamel = pow(paint.rgb / paint.a, vec3<f32>(2.2)) * lit;
+        col = mix(col, enamel + min(ext_refl * f1, vec3<f32>(0.6)), paint.a);
+        alpha = mix(alpha, 1.0, paint.a);
+    }
 
     if (eye_mask > 0.001) {
         let e_peak = max(eye_color.r, max(eye_color.g, eye_color.b));

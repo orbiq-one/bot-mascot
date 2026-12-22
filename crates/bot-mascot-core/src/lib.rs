@@ -7,6 +7,7 @@ pub mod distance;
 pub mod effects;
 pub mod examples;
 pub mod eyes;
+pub mod features;
 pub mod follow;
 pub mod marks;
 pub mod mood;
@@ -22,6 +23,7 @@ pub mod volume;
 pub use animator::{Animator, AnimatorInput, AnimatorStep};
 pub use color::{auto_eye_color, contrast, luminance, mix, oklch, parse_hex, shade, tint, to_hex, to_oklch, Rgb, DARK_INK, LIGHT_INK};
 pub use examples::{examples, get_example};
+pub use features::{MouthShape, SurfacePaint};
 pub use follow::{follow_gaze, follow_step, pointer_gaze, FollowState, Rect, REST};
 pub use marks::{bang_mark, dots_mark, AvatarMark, MarkContext, MarkPart, PoseMark};
 pub use mood::{mood_progress, settle_mood, MOOD_MS};
@@ -37,7 +39,8 @@ pub use render::{
 };
 pub use silhouette::Silhouette;
 pub use types::{
-    AvatarBody, AvatarDefinition, AvatarEyes, AvatarMood, AvatarMotion, AvatarMotionBlend,
+    AvatarBody, AvatarDefinition, AvatarDetail, AvatarDetails, AvatarEyes, AvatarFeature,
+    AvatarMood, AvatarMouth, AvatarMotion, AvatarMotionBlend,
     AvatarState, BlendFrom, Box2D, GazeTarget, MoodState, RenderOptions, StateInput,
     ValidationResult, ViewRotation,
 };

@@ -46,6 +46,8 @@ avatar.update({ state: 'done', mood: 'happy' });
 avatar.destroy();
 ```
 
+`definition` takes any [avatar definition](avatar-format.md), version 1 or 2. `material` is `'flat'` or one of the exported tokens `fluffy`, `glass`, `matte`, `metal` and `soft`. `detail: 'simple'` draws the body and eyes alone.
+
 ## Draw the silhouette yourself
 
 `avatarSilhouette` returns a merged outline and the two resting eyes of a built-in avatar's id or a definition, in the `0 0 100 100` viewBox. It throws on invalid input and needs no DOM:

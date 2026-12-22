@@ -12,9 +12,11 @@ extern "C" {
 // overlap. Pass non-null pointers and a zeroed 512-byte error buffer to new,
 // render and silhouette. On failure it contains a NUL-terminated diagnostic.
 
-// Create an avatar from up to 128 KiB of UTF-8 JSON with shape, material,
-// optional color, and size (1–4096 pixels). Shape is a preset ID or a string
-// containing custom definition JSON. Returns an owned, nonzero handle, or 0
+// Create an avatar from up to 128 KiB of UTF-8 JSON with material, size (1–4096
+// pixels), and either shape (a preset ID or a string containing custom
+// definition JSON) or definition (an avatar definition object, v1 or v2, which
+// takes precedence). Optional: color, and detail ("full", the default, or
+// "simple" for the body and eyes alone). Returns an owned, nonzero handle, or 0
 // on failure.
 uintptr_t mascot_v1_new(const uint8_t *json, size_t len, uint8_t error[512]);
 

@@ -46,6 +46,14 @@ struct AssistantStatus: View {
 }
 ```
 
+To draw your own avatar, pass its [JSON definition](avatar-format.md) instead of a `shape`:
+
+```swift
+BotAvatar(definition: bearJSON, material: .fluffy, onError: { print($0) })
+```
+
+Without a `color`, it uses the definition's own. `detail: .simple` draws the body and eyes alone.
+
 ## Draw the silhouette yourself
 
 `BotSilhouette` gives you a mascot's outline and resting eyes as plain geometry, in a 100 × 100 space with y down. It takes the same `shape` values as `BotAvatar`, needs no view or GPU, and throws for an unknown ID or an invalid definition. This strokes it into a template image for a menu bar item:

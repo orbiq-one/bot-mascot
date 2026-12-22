@@ -1,7 +1,8 @@
 //! Versioned native ABI for Go and Swift; see `include/bot_mascot.h`.
 use bot_mascot_core::path::parse_path;
 use bot_mascot_core::{
-    AvatarDefinition, AvatarMood, AvatarState, GazeTarget, RenderOptions, Silhouette, StateInput,
+    AvatarDefinition, AvatarDetail, AvatarMood, AvatarState, GazeTarget, RenderOptions, Silhouette,
+    StateInput,
     get_example, validate_avatar_value,
 };
 use bot_mascot_render::{AvatarRenderer, Material};
@@ -15,14 +16,20 @@ struct Avatar {
     material: Material,
     color: Option<String>,
     size: u32,
+    detail: AvatarDetail,
 }
 
 #[derive(Deserialize)]
 struct Options {
+    /// A preset ID or custom definition JSON, unless `definition` is given.
+    #[serde(default)]
     shape: String,
+    definition: Option<serde_json::Value>,
     material: String,
     color: Option<String>,
     size: u32,
+    #[serde(default)]
+    detail: AvatarDetail,
 }
 
 #[derive(Deserialize)]
@@ -62,6 +69,9 @@ fn custom_definition(json: &[u8]) -> Result<AvatarDefinition, String> {
     let value: Value = serde_json::from_slice(json).map_err(|e| e.to_string())?;
     if value["id"].as_str() != Some("custom") {
         return Err("avatar definition id must be custom".into());
+    }
+    if value["version"].as_f64() != Some(1.0) {
+        return Err("avatar definition version must be 1".into());
     }
     let path = value["body"]["path"]
         .as_str()
@@ -166,7 +176,12 @@ unsafe extern "C" fn mascot_v1_new(json: *const u8, len: usize, error: &mut [u8;
         if !(1..=4096).contains(&opts.size) {
             return Err("size must be 1..4096".into());
         }
-        let shape = shape_definition(&opts.shape)?;
+        let shape = match &opts.definition {
+            Some(json) => validate_avatar_value(json)
+                .ok_value()
+                .map_err(|e| format!("invalid definition: {}", e.join("; ")))?,
+            None => shape_definition(&opts.shape)?,
+        };
         let avatar = Avatar {
             renderer: AvatarRenderer::new(),
             shape,
@@ -174,6 +189,7 @@ unsafe extern "C" fn mascot_v1_new(json: *const u8, len: usize, error: &mut [u8;
                 .ok_or_else(|| format!("unknown material: {}", opts.material))?,
             color: opts.color,
             size: opts.size,
+            detail: opts.detail,
         };
         Ok(Box::into_raw(Box::new(avatar)) as usize)
     })
@@ -201,6 +217,7 @@ unsafe extern "C" fn mascot_v1_render(
             time: Some(frame.time),
             state_age: Some(frame.state_age),
             reduced_motion: frame.reduced_motion,
+            detail: a.detail,
             ..Default::default()
         };
         let out = unsafe { std::slice::from_raw_parts_mut(out, capacity) };

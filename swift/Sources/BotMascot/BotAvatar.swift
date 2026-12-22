@@ -6,9 +6,10 @@ import SwiftUI
 /// scale up to 512 pixels per side. For meaningful status, pair it with text
 /// or an accessible label supplied by the surrounding view.
 public struct BotAvatar: View {
-    private let shape: String
+    private let source: AvatarSource
     private let material: BotMaterial
     private let color: String?
+    private let detail: BotDetail
     private let state: BotState
     private let mood: BotMood
     private let onError: (@MainActor (any Error) -> Void)?
@@ -31,9 +32,38 @@ public struct BotAvatar: View {
         mood: BotMood = .neutral,
         onError: (@MainActor (any Error) -> Void)? = nil
     ) {
-        self.shape = shape
+        self.init(
+            source: .shape(shape), material: material, color: color, detail: .full,
+            state: state, mood: mood, onError: onError
+        )
+    }
+
+    /// Creates an avatar from a JSON `definition`, version 1 or 2, such as a file from the gallery
+    /// or one exported by the studio. Without a `color` it uses the definition's own.
+    /// An invalid definition shows a placeholder and calls `onError`, if set.
+    public init(
+        definition: String,
+        material: BotMaterial = .flat,
+        color: String? = nil,
+        detail: BotDetail = .full,
+        state: BotState = .idle,
+        mood: BotMood = .neutral,
+        onError: (@MainActor (any Error) -> Void)? = nil
+    ) {
+        self.init(
+            source: .definition(definition), material: material, color: color, detail: detail,
+            state: state, mood: mood, onError: onError
+        )
+    }
+
+    private init(
+        source: AvatarSource, material: BotMaterial, color: String?, detail: BotDetail,
+        state: BotState, mood: BotMood, onError: (@MainActor (any Error) -> Void)?
+    ) {
+        self.source = source
         self.material = material
         self.color = color
+        self.detail = detail
         self.state = state
         self.mood = mood
         self.onError = onError
@@ -52,7 +82,7 @@ public struct BotAvatar: View {
         GeometryReader { geometry in
             let size = rasterSize(geometry.size)
             let request = Request(
-                options: AvatarOptions(shape: shape, material: material, color: color, size: size),
+                options: AvatarOptions(source: source, material: material, color: color, size: size, detail: detail),
                 state: state,
                 mood: mood,
                 reducedMotion: reducedMotion,

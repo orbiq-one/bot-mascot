@@ -284,6 +284,10 @@ pub struct BakedVolume3D {
     pub voxel_step: [f32; 2],
     pub half_depth: f64,
     pub bottom_y: f64,
+    /// Layers along z.
+    pub nz: usize,
+    /// The field spans both sides of the body instead of mirroring the front.
+    pub two_sided: bool,
 }
 
 pub fn bake_volume_3d(vol: &Volume, nxy: usize, nz: usize) -> BakedVolume3D {
@@ -312,7 +316,6 @@ pub fn bake_volume_3d_with(vol: &Volume, nxy: usize, nz: usize, opts: &SdfOption
     let z_max = max_half_z + VOL_PAD;
     let step_z = z_max / (nz - 2) as f64;
     let z0 = -step_z;
-    let span_z = step_z * (nz - 1) as f64;
 
     let plane = nxy * nxy;
     let mut field = vec![-1000.0f32; plane * nz];
@@ -364,13 +367,64 @@ pub fn bake_volume_3d_with(vol: &Volume, nxy: usize, nz: usize, opts: &SdfOption
         std::mem::swap(&mut field, &mut tmp);
     }
 
+    let raise = vol.max_relief();
+    let two_sided = raise > 0.0;
+    let (field, nz, z0) = if two_sided {
+        raise_front(&field, vol, nxy, nz, [x0, y0], step_xy, step_z, z_max)
+    } else {
+        (field, nz, z0)
+    };
+    let span_z = step_z * (nz - 1) as f64;
     let data_f16: Vec<u16> = field.into_iter().map(f32_to_f16).collect();
     BakedVolume3D {
         data_f16,
         box_min: [x0 as f32, y0 as f32, z0 as f32],
         box_span: [span_xy as f32, span_xy as f32, span_z as f32],
         voxel_step: [step_xy as f32, step_z as f32],
-        half_depth: max_half_z,
+        half_depth: max_half_z + raise,
         bottom_y: b.max_y,
+        nz,
+        two_sided,
     }
+}
+
+/// Unfold a mirrored field and push its front out by the volume's raised features.
+/// Returns the field, its layer count and its first z.
+#[allow(clippy::too_many_arguments)]
+fn raise_front(
+    field: &[f32],
+    vol: &Volume,
+    nxy: usize,
+    nz: usize,
+    [x0, y0]: [f64; 2],
+    step_xy: f64,
+    step_z: f64,
+    z_max: f64,
+) -> (Vec<f32>, usize, f64) {
+    let layers = ((2.0 * z_max + vol.max_relief()) / step_z).ceil() as usize + 1;
+    let plane = nxy * nxy;
+    let lift: Vec<f64> = (0..plane)
+        .map(|i| vol.relief(x0 + (i % nxy) as f64 * step_xy, y0 + (i / nxy) as f64 * step_xy))
+        .collect();
+    let mut out = vec![0.0f32; plane * layers];
+    for (i, &r) in lift.iter().enumerate() {
+        let (x, y) = (i % nxy, i / nxy);
+        let slope = |a: usize, b: usize| (lift[b] - lift[a]) / (2.0 * step_xy);
+        let dx = slope(y * nxy + x.saturating_sub(1), y * nxy + (x + 1).min(nxy - 1));
+        let dy = slope(y.saturating_sub(1) * nxy + x, (y + 1).min(nxy - 1) * nxy + x);
+        // Shifting a distance field stretches it where the shift slopes; keep it a lower bound.
+        let shrink = 1.0 / (1.0 + dx * dx + dy * dy).sqrt();
+        for k in 0..layers {
+            let z = k as f64 * step_z - z_max;
+            let (from, by) = if z < 0.0 { (-z, 1.0) } else { ((z - r).max(0.0), shrink) };
+            // Layer 1 of the mirrored field is z = 0.
+            let at = (from / step_z + 1.0).min((nz - 1) as f64);
+            let k0 = (at as usize).min(nz - 2);
+            let t = at - k0 as f64;
+            let a = field[k0 * plane + i] as f64;
+            let b = field[(k0 + 1) * plane + i] as f64;
+            out[k * plane + i] = ((a + (b - a) * t) * by) as f32;
+        }
+    }
+    (out, layers, -z_max)
 }

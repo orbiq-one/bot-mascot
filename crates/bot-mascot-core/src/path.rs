@@ -981,6 +981,33 @@ pub fn filled_area(polys: &[Vec<Point>], b: Bounds) -> usize {
     n
 }
 
+/// Scale a normalized path by `k` about `from`, which moves to `to`.
+pub fn place_path(segs: &[Segment], from: Point, k: f64, to: Point) -> Vec<Segment> {
+    let mx = |x: f64| to[0] + (x - from[0]) * k;
+    let my = |y: f64| to[1] + (y - from[1]) * k;
+    segs.iter()
+        .map(|seg| match *seg {
+            Segment::Z => Segment::Z,
+            Segment::M { x, y } => Segment::M { x: mx(x), y: my(y) },
+            Segment::L { x, y } => Segment::L { x: mx(x), y: my(y) },
+            Segment::Q { x1, y1, x, y } => {
+                Segment::Q { x1: mx(x1), y1: my(y1), x: mx(x), y: my(y) }
+            }
+            Segment::C { x1, y1, x2, y2, x, y } => Segment::C {
+                x1: mx(x1),
+                y1: my(y1),
+                x2: mx(x2),
+                y2: my(y2),
+                x: mx(x),
+                y: my(y),
+            },
+            Segment::A { rx, ry, rot, large, sweep, x, y } => {
+                Segment::A { rx: rx * k, ry: ry * k, rot, large, sweep, x: mx(x), y: my(y) }
+            }
+        })
+        .collect()
+}
+
 /// Split normalized segments into one segment list per subpath.
 pub fn split_subpaths(segs: &[Segment]) -> Vec<Vec<Segment>> {
     let mut out: Vec<Vec<Segment>> = Vec::new();

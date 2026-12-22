@@ -12,6 +12,7 @@ pub fn examples() -> Vec<AvatarDefinition> {
                 path: "M28 22C38 20 44 23 50 23C56 23 62 20 72 22C84 24 90 34 91 48C92 62 91 76 82 80C75 83 69 78 66 72C63 67 58 66 50 66C42 66 37 67 34 72C31 78 25 83 18 80C9 76 8 62 9 48C10 34 16 24 28 22Z".into(),
             },
             eyes: AvatarEyes { x: 50.0, y: 42.0, spacing: 16.0, scale: 1.05 },
+            details: Default::default(),
         },
         AvatarDefinition {
             version: 1,
@@ -29,6 +30,7 @@ pub fn examples() -> Vec<AvatarDefinition> {
                 ).into(),
             },
             eyes: AvatarEyes { x: 50.0, y: 50.0, spacing: 15.0, scale: 1.05 },
+            details: Default::default(),
         },
         AvatarDefinition {
             version: 1,
@@ -42,6 +44,7 @@ pub fn examples() -> Vec<AvatarDefinition> {
                 ).into(),
             },
             eyes: AvatarEyes { x: 42.0, y: 49.0, spacing: 16.0, scale: 1.15 },
+            details: Default::default(),
         },
         AvatarDefinition {
             version: 1,
@@ -55,6 +58,7 @@ pub fn examples() -> Vec<AvatarDefinition> {
                 ).into(),
             },
             eyes: AvatarEyes { x: 50.0, y: 40.0, spacing: 17.0, scale: 1.2 },
+            details: Default::default(),
         },
         AvatarDefinition {
             version: 1,
@@ -64,6 +68,7 @@ pub fn examples() -> Vec<AvatarDefinition> {
                 path: "M28 14H72C82 14 90 22 90 32V54C90 64 82 72 72 72H42L25 86C23.5 87.3 21.5 86 22.3 84L27 71.5C17 70 10 63 10 54V32C10 22 18 14 28 14Z".into(),
             },
             eyes: AvatarEyes { x: 50.0, y: 42.0, spacing: 18.0, scale: 1.25 },
+            details: Default::default(),
         },
         AvatarDefinition {
             version: 1,
@@ -79,6 +84,7 @@ pub fn examples() -> Vec<AvatarDefinition> {
                 ).into(),
             },
             eyes: AvatarEyes { x: 50.0, y: 71.0, spacing: 16.0, scale: 1.05 },
+            details: Default::default(),
         },
         AvatarDefinition {
             version: 1,
@@ -94,6 +100,7 @@ pub fn examples() -> Vec<AvatarDefinition> {
                 ).into(),
             },
             eyes: AvatarEyes { x: 47.0, y: 61.0, spacing: 16.0, scale: 1.15 },
+            details: Default::default(),
         },
     ]
 }

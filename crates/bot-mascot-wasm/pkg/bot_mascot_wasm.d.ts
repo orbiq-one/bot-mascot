@@ -24,7 +24,7 @@ export class FluffyMeshData {
 }
 
 /**
- * Pre-baked 3D mirror-symmetric R16F glass SDF for direct WebGL2 3D texture upload.
+ * Pre-baked 3D R16F glass SDF (mirrored front to back unless `twoSided`) for direct WebGL2 3D texture upload.
  */
 export class GlassSdfData {
     private constructor();
@@ -40,6 +40,7 @@ export class GlassSdfData {
     readonly nxy: number;
     readonly nz: number;
     readonly radius: number;
+    readonly twoSided: boolean;
     readonly voxelStep: Float32Array;
 }
 
@@ -62,10 +63,19 @@ export class WasmAvatar {
      */
     buildFluffyMesh(cell: number): FluffyMeshData;
     constructor(definition_json: string, depth?: number | null);
+    /**
+     * The features and mouth behind the last material frame's `paintKey`, as seen from the front:
+     * `[side, color, path][]`, bottom first; side 0 is the front, 1 the back.
+     */
+    paintLayersJson(): string;
     renderSvg(time_s: number): string;
     setColor(color?: string | null): void;
     setDefinition(definition_json: string): void;
     setDepth(depth?: number | null): void;
+    /**
+     * `full` (default) or `simple`: whether a v2 definition's features and mouth are drawn.
+     */
+    setDetail(detail?: string | null): void;
     setEyeColor(eye_color?: string | null): void;
     setMaterial(material: string): void;
     setMood(mood?: string | null): void;
@@ -107,6 +117,11 @@ export function avatarFrameJson(definition_json: string, options_json?: string |
 export function avatarSilhouetteJson(shape: string): string;
 
 /**
+ * The mesh of an upright capsule around the origin: a state mark's dot or bar.
+ */
+export function buildCapsuleMesh(radius: number, half_height: number, cell: number): FluffyMeshData;
+
+/**
  * Compute the 96x1 RGBA OKLCH dye ramp for a hex color (used by WebGL2 fluffy shader).
  */
 export function dyeRampRgba(color_hex: string): Uint8Array;
@@ -142,6 +157,7 @@ export interface InitOutput {
     readonly __wbg_wasmavatarrenderer_free: (a: number, b: number) => void;
     readonly avatarFrameJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly avatarSilhouetteJson: (a: number, b: number) => [number, number, number, number];
+    readonly buildCapsuleMesh: (a: number, b: number, c: number) => number;
     readonly dyeRampRgba: (a: number, b: number) => [number, number];
     readonly examplesJson: () => [number, number];
     readonly fluffymeshdata_coarseCount: (a: number) => number;
@@ -168,6 +184,7 @@ export interface InitOutput {
     readonly glasssdfdata_nxy: (a: number) => number;
     readonly glasssdfdata_nz: (a: number) => number;
     readonly glasssdfdata_radius: (a: number) => number;
+    readonly glasssdfdata_twoSided: (a: number) => number;
     readonly glasssdfdata_voxelStep: (a: number) => [number, number];
     readonly materialIdsJson: () => [number, number];
     readonly pointerGaze: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
@@ -180,10 +197,12 @@ export interface InitOutput {
     readonly wasmavatar_bakeMetalSdf: (a: number, b: number) => number;
     readonly wasmavatar_buildFluffyMesh: (a: number, b: number) => number;
     readonly wasmavatar_new: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly wasmavatar_paintLayersJson: (a: number) => [number, number];
     readonly wasmavatar_renderSvg: (a: number, b: number) => [number, number];
     readonly wasmavatar_setColor: (a: number, b: number, c: number) => void;
     readonly wasmavatar_setDefinition: (a: number, b: number, c: number) => [number, number];
     readonly wasmavatar_setDepth: (a: number, b: number, c: number) => [number, number];
+    readonly wasmavatar_setDetail: (a: number, b: number, c: number) => void;
     readonly wasmavatar_setEyeColor: (a: number, b: number, c: number) => void;
     readonly wasmavatar_setMaterial: (a: number, b: number, c: number) => void;
     readonly wasmavatar_setMood: (a: number, b: number, c: number) => void;

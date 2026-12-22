@@ -5,7 +5,7 @@ import Testing
 
 @Test func rendersTransparentFramesAtTheRequestedResolution() async throws {
     let renderer = AvatarRenderer()
-    let options = AvatarOptions(shape: "mug", material: .flat, color: "#ff6a1a", size: 96)
+    let options = AvatarOptions(source: .shape("mug"), material: .flat, color: "#ff6a1a", size: 96)
     let image = try await renderer.render(options, state: .idle, mood: .neutral, reducedMotion: true)
 
     #expect(image.width == 96)
@@ -18,7 +18,7 @@ import Testing
 
 @Test func rendersUpdatedMoodWithoutInvalidatingAnEarlierImage() async throws {
     let renderer = AvatarRenderer()
-    let options = AvatarOptions(shape: "mug", material: .flat, color: nil, size: 128)
+    let options = AvatarOptions(source: .shape("mug"), material: .flat, color: nil, size: 128)
     let neutral = try await renderer.render(options, state: .idle, mood: .neutral, reducedMotion: true)
     let original = try framePixels(neutral)
     let happy = try await renderer.render(options, state: .idle, mood: .happy, reducedMotion: true)
@@ -29,7 +29,7 @@ import Testing
 
 @Test func reportsInvalidShapesAndCanRenderAfterConfigurationChanges() async throws {
     let renderer = AvatarRenderer()
-    let invalid = AvatarOptions(shape: "not-a-real-shape", material: .flat, color: nil, size: 96)
+    let invalid = AvatarOptions(source: .shape("not-a-real-shape"), material: .flat, color: nil, size: 96)
     do {
         _ = try await renderer.render(invalid, state: .idle, mood: .neutral, reducedMotion: true)
         Issue.record("Expected an unknown shape error")
@@ -37,7 +37,7 @@ import Testing
         #expect(error.message.contains("unknown shape: not-a-real-shape"))
     }
 
-    let valid = AvatarOptions(shape: "mug", material: .flat, color: nil, size: 64)
+    let valid = AvatarOptions(source: .shape("mug"), material: .flat, color: nil, size: 64)
     let image = try await renderer.render(valid, state: .done, mood: .happy, reducedMotion: true)
     #expect(image.width == 64)
 }
@@ -57,7 +57,7 @@ private let customDefinition = """
 
 @Test func rendersCustomSilhouetteAndEyePlacementThroughSwift() async throws {
     let renderer = AvatarRenderer()
-    let options = AvatarOptions(shape: customDefinition, material: .flat, color: "#8b5cf6", size: 96)
+    let options = AvatarOptions(source: .shape(customDefinition), material: .flat, color: "#8b5cf6", size: 96)
     let image = try await renderer.render(options, state: .idle, mood: .neutral, reducedMotion: true)
     #expect(image.width == 96)
     #expect(image.height == 96)
@@ -66,12 +66,36 @@ private let customDefinition = """
     #expect(pixels[(48 * 96 + 48) * 4 + 3] == 255)
 
     let revised = AvatarOptions(
-        shape: customDefinition.replacingOccurrences(of: "\"x\":50", with: "\"x\":57"),
+        source: .shape(customDefinition.replacingOccurrences(of: "\"x\":50", with: "\"x\":57")),
         material: .flat, color: "#8b5cf6", size: 96
     )
     let updated = try await renderer.render(revised, state: .idle, mood: .neutral, reducedMotion: true)
     #expect(try framePixels(updated) != pixels)
     #expect(try framePixels(image) == pixels)
+}
+
+@Test(arguments: BotMaterial.allCases)
+func rendersFeaturesOfADefinition(material: BotMaterial) async throws {
+    let gallery = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../gallery/bear.json")
+    let bear = AvatarSource.definition(try String(contentsOf: gallery, encoding: .utf8))
+    let renderer = AvatarRenderer()
+    let full = AvatarOptions(source: bear, material: material, color: nil, size: 96)
+    let simple = AvatarOptions(source: bear, material: material, color: nil, size: 96, detail: .simple)
+
+    let detailed = try await renderer.render(full, state: .idle, mood: .neutral, reducedMotion: true)
+    let plain = try await renderer.render(simple, state: .idle, mood: .neutral, reducedMotion: true)
+    #expect(try framePixels(detailed) != framePixels(plain))
+}
+
+@Test(arguments: ["{", #"{"version": 2}"#])
+func reportsInvalidDefinitions(json: String) async throws {
+    let options = AvatarOptions(source: .definition(json), material: .flat, color: nil, size: 96)
+    do {
+        _ = try await AvatarRenderer().render(options, state: .idle, mood: .neutral, reducedMotion: true)
+        Issue.record("Expected an invalid definition error")
+    } catch let error as AvatarRenderError {
+        #expect(error.message.hasPrefix("invalid definition"))
+    }
 }
 
 private func framePixels(_ image: CGImage) throws -> Data {

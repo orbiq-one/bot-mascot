@@ -44,13 +44,26 @@ const (
 	Happy   Mood = "happy"
 )
 
+// Detail selects how much of a version 2 definition is drawn.
+type Detail string
+
+const (
+	Full Detail = "full"
+	// Simple draws the body and eyes alone.
+	Simple Detail = "simple"
+)
+
 // Options defaults to a 256-pixel flat mug.
 type Options struct {
 	// Shape is a built-in avatar's id or custom v1 definition JSON (id "custom").
-	Shape    string   `json:"shape"`
-	Material Material `json:"material"`
-	Color    string   `json:"color,omitempty"`
-	Size     int      `json:"size"`
+	// Definition takes precedence.
+	Shape string `json:"shape"`
+	// Definition is an avatar definition in JSON, version 1 or 2.
+	Definition json.RawMessage `json:"definition,omitempty"`
+	Material   Material        `json:"material"`
+	Color      string          `json:"color,omitempty"`
+	Size       int             `json:"size"`
+	Detail     Detail          `json:"detail,omitempty"`
 }
 
 type gaze struct {
