@@ -1,9 +1,12 @@
 //! Versioned native ABI for Go and Swift; see `include/bot_mascot.h`.
+use bot_mascot_core::path::parse_path;
 use bot_mascot_core::{
     AvatarDefinition, AvatarMood, AvatarState, GazeTarget, RenderOptions, StateInput, get_example,
+    validate_avatar_value,
 };
 use bot_mascot_render::{AvatarRenderer, Material};
 use serde::Deserialize;
+use serde_json::Value;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 struct Avatar {
@@ -47,20 +50,97 @@ fn guard(error: &mut [u8; 512], f: impl FnOnce() -> Result<usize, String>) -> us
     }
 }
 
+const MAX_DEFINITION_BYTES: usize = 32 * 1024;
+const MAX_OPTIONS_BYTES: usize = 128 * 1024;
+const MAX_PATH_BYTES: usize = 4096;
+const MAX_PATH_COMMANDS: usize = 128;
+
+fn custom_definition(json: &[u8]) -> Result<AvatarDefinition, String> {
+    if json.len() > MAX_DEFINITION_BYTES {
+        return Err("avatar definition JSON exceeds 32 KiB".into());
+    }
+    let value: Value = serde_json::from_slice(json).map_err(|e| e.to_string())?;
+    if value["id"].as_str() != Some("custom") {
+        return Err("avatar definition id must be custom".into());
+    }
+    let path = value["body"]["path"]
+        .as_str()
+        .ok_or("body.path must be a string")?;
+    if path.len() > MAX_PATH_BYTES {
+        return Err("body.path exceeds 4096 bytes".into());
+    }
+    let path = path.trim_ascii();
+    // The core accepts relative and implicit-close paths for its own callers.
+    // Custom silhouettes must explicitly open and close exactly one subpath.
+    if !path.starts_with('M')
+        || !path.ends_with('Z')
+        || path.bytes().filter(|&b| b == b'M' || b == b'Z').count() != 2
+        || !path
+            .bytes()
+            .all(|b| b.is_ascii_whitespace() || b.is_ascii_digit() || b"MLQCZ.,+-eE".contains(&b))
+    {
+        return Err(
+            "body.path must describe one closed silhouette using absolute M/L/Q/C/Z".into(),
+        );
+    }
+    // A comma can separate coordinate numbers, not commands or other commas.
+    let parts = path.split(',');
+    for (before, after) in parts.clone().zip(parts.skip(1)) {
+        if !before
+            .trim_ascii_end()
+            .ends_with(|c: char| c.is_ascii_digit() || c == '.')
+            || !after
+                .trim_ascii_start()
+                .starts_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | '-' | '.'))
+        {
+            return Err("invalid comma in body.path".into());
+        }
+    }
+    let segments = parse_path(path, true).map_err(|e| format!("body.path: {e}"))?;
+    // Count expanded segments, including repeated coordinate groups.
+    if segments.len() > MAX_PATH_COMMANDS {
+        return Err("body.path exceeds 128 commands".into());
+    }
+    // Reuse the native shape/area and eye-placement checks and render only the
+    // resulting normalized definition, never a path that bypassed validation.
+    validate_avatar_value(&value)
+        .ok_value()
+        .map_err(|errors| errors.join("; "))
+}
+
+// Safety: for nonzero len within the limit, json points to len readable bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mascot_v1_is_valid_definition(json: *const u8, len: usize) -> usize {
+    if json.is_null() || len == 0 || len > MAX_DEFINITION_BYTES {
+        return 0;
+    }
+    catch_unwind(|| {
+        usize::from(custom_definition(unsafe { std::slice::from_raw_parts(json, len) }).is_ok())
+    })
+    .unwrap_or(0)
+}
+
 // Safety: json points to len readable bytes. All pointer arguments are disjoint.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mascot_v1_new(json: *const u8, len: usize, error: &mut [u8; 512]) -> usize {
     guard(error, || {
+        if json.is_null() || len == 0 || len > MAX_OPTIONS_BYTES {
+            return Err("expected avatar options JSON of at most 128 KiB".into());
+        }
         let opts: Options =
             serde_json::from_slice(unsafe { std::slice::from_raw_parts(json, len) })
                 .map_err(|e| e.to_string())?;
         if !(1..=4096).contains(&opts.size) {
             return Err("size must be 1..4096".into());
         }
+        let shape = if opts.shape.trim_start().starts_with('{') {
+            custom_definition(opts.shape.as_bytes())?
+        } else {
+            get_example(&opts.shape).ok_or_else(|| format!("unknown shape: {}", opts.shape))?
+        };
         let avatar = Avatar {
             renderer: AvatarRenderer::new(),
-            shape: get_example(&opts.shape)
-                .ok_or_else(|| format!("unknown shape: {}", opts.shape))?,
+            shape,
             material: Material::parse(&opts.material)
                 .ok_or_else(|| format!("unknown material: {}", opts.material))?,
             color: opts.color,
@@ -95,7 +175,8 @@ unsafe extern "C" fn mascot_v1_render(
             ..Default::default()
         };
         let out = unsafe { std::slice::from_raw_parts_mut(out, capacity) };
-        a.renderer.render_into(&a.shape, &opts, a.material, a.size, out)?;
+        a.renderer
+            .render_into(&a.shape, &opts, a.material, a.size, out)?;
         Ok(1)
     })
 }
@@ -111,6 +192,103 @@ unsafe extern "C" fn mascot_v1_close(avatar: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const RECTANGLE: &str = "M15 20 L85 20 L85 80 L15 80 Z";
+
+    fn definition(path: &str) -> serde_json::Value {
+        serde_json::json!({
+            "version": 1, "id": "custom", "name": "Test",
+            "body": { "path": path },
+            "eyes": { "x": 57, "y": 48, "spacing": 22, "scale": 1.2 }
+        })
+    }
+
+    fn create_custom(definition: &str, error: &mut [u8; 512]) -> usize {
+        let options = serde_json::json!({
+            "shape": definition, "material": "flat", "size": 96
+        })
+        .to_string();
+        unsafe { mascot_v1_new(options.as_ptr(), options.len(), error) }
+    }
+
+    fn accepts_definition(json: &str) -> bool {
+        unsafe { mascot_v1_is_valid_definition(json.as_ptr(), json.len()) == 1 }
+    }
+
+    #[test]
+    fn custom_definition_validation_matches_creation() {
+        let at_command_limit = format!("M15 20 L85 20{} L85 80 L15 80 Z", " 85 20".repeat(123));
+        let at_byte_limit = format!("{RECTANGLE:4096}");
+        for path in [&at_command_limit, &at_byte_limit] {
+            assert!(accepts_definition(&definition(path).to_string()));
+        }
+
+        let mut invalid: Vec<_> = [
+            "M15 20 L85 20 L85 80 L15 80",            // open
+            "M15 20 L85 20 L85 80 L15 80 Z M10 10 Z", // extra subpath
+            "M15 20 L85 20 l0 60 L15 80 Z",           // relative
+            "M15 20 H85 L85 80 L15 80 Z",             // unsupported command
+            "M15 20 L85 20 L85,,80 L15 80 Z",         // malformed separator
+            "M15 20 L85 20 L85 80 L15 Z",             // missing coordinate
+            "M15 20 L85 20 L85 80 L15 1e500 Z",       // nonfinite
+            "M5 20 L85 20 L85 80 L5 80 Z",            // outside the safe canvas
+        ]
+        .into_iter()
+        .map(|path| definition(path).to_string())
+        .collect();
+        invalid.push(definition(&format!("{RECTANGLE:4097}")).to_string());
+        invalid.push(definition(&at_command_limit.replace("L85 80", "L85 20 L85 80")).to_string());
+        let valid_json = definition(RECTANGLE).to_string();
+        invalid.extend([
+            valid_json.replace("\"y\":48", "\"y\":90"),
+            valid_json.replace("\"version\":1", "\"version\":2"),
+            valid_json.replace("\"custom\"", "\"mug\""),
+            valid_json.replace("\"scale\":1.2", "\"scale\":1.2,\"script\":\"none\""),
+            format!("{valid_json:32769}"),
+            "{ malformed JSON }".into(),
+        ]);
+        assert!(accepts_definition(&valid_json));
+        for json in invalid {
+            assert!(
+                !accepts_definition(&json),
+                "invalid definition accepted: {}",
+                &json[..json.len().min(160)]
+            );
+            let mut error = [0; 512];
+            let handle = create_custom(&json, &mut error);
+            if handle != 0 {
+                unsafe { mascot_v1_close(handle) };
+                panic!("creation bypassed definition validation");
+            }
+            assert_ne!(error[0], 0);
+        }
+    }
+
+    #[test]
+    fn custom_definition_renders_a_native_frame() {
+        let mut error = [0; 512];
+        let handle = create_custom(&definition(RECTANGLE).to_string(), &mut error);
+        assert_ne!(handle, 0, "{}", String::from_utf8_lossy(&error));
+        let frame =
+            br#"{"state":"idle","mood":"neutral","time":0,"state_age":0,"reduced_motion":true}"#;
+        let mut pixels = vec![0; 96 * 96 * 4];
+        let success = unsafe {
+            let result = mascot_v1_render(
+                handle,
+                frame.as_ptr(),
+                frame.len(),
+                pixels.as_mut_ptr(),
+                pixels.len(),
+                &mut error,
+            );
+            mascot_v1_close(handle);
+            result
+        };
+        assert_eq!(success, 1, "{}", String::from_utf8_lossy(&error));
+        let alpha = |x: usize, y: usize| pixels[(y * 96 + x) * 4 + 3];
+        assert_eq!(alpha(0, 0), 0);
+        assert_eq!(alpha(48, 48), 255);
+    }
 
     #[test]
     fn reduced_motion_keeps_a_working_frame_still_and_defaults_to_false() {

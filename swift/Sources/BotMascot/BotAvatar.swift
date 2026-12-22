@@ -1,3 +1,4 @@
+internal import BotMascotNative
 import SwiftUI
 
 /// An animated, decorative mascot rendered by the native bot-mascot engine.
@@ -19,7 +20,8 @@ public struct BotAvatar: View {
     @State private var image: CGImage?
     @State private var failed = false
 
-    /// Creates an avatar from a built-in `shape` ID and an optional hex `color`.
+    /// Creates an avatar from a built-in `shape` ID or a v1 custom definition
+    /// JSON string, and an optional hex `color`.
     /// A rendering failure shows a placeholder and calls `onError`, if set.
     public init(
         shape: String = "mug",
@@ -35,6 +37,15 @@ public struct BotAvatar: View {
         self.state = state
         self.mood = mood
         self.onError = onError
+    }
+
+    /// Checks raw v1 custom definition JSON (`id: "custom"`) with the same
+    /// native validation used during avatar creation, without rendering.
+    public nonisolated static func isValidDefinition(_ json: String) -> Bool {
+        var json = json
+        return json.withUTF8 { bytes in
+            mascot_v1_is_valid_definition(bytes.baseAddress, bytes.count) == 1
+        }
     }
 
     public var body: some View {

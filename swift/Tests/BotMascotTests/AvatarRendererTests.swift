@@ -42,6 +42,38 @@ import Testing
     #expect(image.width == 64)
 }
 
+private let customDefinition = """
+    {"version":1,"id":"custom","name":"Nimbus",
+    "body":{"path":"M20 60 Q5 30 35 25 Q50 8 70 25 Q94 25 90 60 Q85 90 50 85 Q15 90 20 60 Z"},
+    "eyes":{"x":50,"y":45,"spacing":18,"scale":1.1}}
+    """
+
+@Test func validatesCustomDefinitionWithoutRendering() {
+    #expect(BotAvatar.isValidDefinition(customDefinition))
+    #expect(!BotAvatar.isValidDefinition("mug"))
+    #expect(!BotAvatar.isValidDefinition(""))
+    #expect(!BotAvatar.isValidDefinition(customDefinition.replacingOccurrences(of: "\"y\":45", with: "\"y\":90")))
+}
+
+@Test func rendersCustomSilhouetteAndEyePlacementThroughSwift() async throws {
+    let renderer = AvatarRenderer()
+    let options = AvatarOptions(shape: customDefinition, material: .flat, color: "#8b5cf6", size: 96)
+    let image = try await renderer.render(options, state: .idle, mood: .neutral, reducedMotion: true)
+    #expect(image.width == 96)
+    #expect(image.height == 96)
+    let pixels = try framePixels(image)
+    #expect(pixels[3] == 0)
+    #expect(pixels[(48 * 96 + 48) * 4 + 3] == 255)
+
+    let revised = AvatarOptions(
+        shape: customDefinition.replacingOccurrences(of: "\"x\":50", with: "\"x\":57"),
+        material: .flat, color: "#8b5cf6", size: 96
+    )
+    let updated = try await renderer.render(revised, state: .idle, mood: .neutral, reducedMotion: true)
+    #expect(try framePixels(updated) != pixels)
+    #expect(try framePixels(image) == pixels)
+}
+
 private func framePixels(_ image: CGImage) throws -> Data {
     let bytes = try #require(image.dataProvider?.data)
     return bytes as Data
