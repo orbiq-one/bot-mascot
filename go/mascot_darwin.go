@@ -46,6 +46,7 @@ const (
 
 // Options defaults to a 256-pixel flat mug.
 type Options struct {
+	// Shape is a built-in avatar's id or custom v1 definition JSON (id "custom").
 	Shape    string   `json:"shape"`
 	Material Material `json:"material"`
 	Color    string   `json:"color,omitempty"`
@@ -158,14 +159,75 @@ func (a *Avatar) Close() {
 	}
 }
 
+// Rect is an axis-aligned rectangle in the 0..100 viewBox, y down.
+type Rect struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+}
+
+// Silhouette is the static outline of an avatar in the 0..100 viewBox, y down.
+type Silhouette struct {
+	// Outline is the body merged into closed, non-overlapping subpaths, holes
+	// included: SVG path data with only absolute M, L, Q, C and Z.
+	Outline string `json:"outline"`
+	// Eyes are the left and right eye: open, neutral, and as the definition
+	// sizes them. Rendered frames enlarge them where the body has room.
+	Eyes [2]Rect `json:"eyes"`
+}
+
+// NewSilhouette describes a built-in avatar or custom definition JSON, the same
+// values as Options.Shape. It needs no Avatar or GPU and is safe for concurrent
+// use.
+func NewSilhouette(shape string) (Silhouette, error) {
+	if shape == "" {
+		return Silhouette{}, errors.New("mascot: empty shape")
+	}
+	if err := load(); err != nil {
+		return Silhouette{}, err
+	}
+	in := []byte(shape)
+	out := make([]byte, 4096)
+	for {
+		var msg [512]byte
+		n := int(native.silhouette(&in[0], len(in), &out[0], len(out), &msg))
+		if n == 0 {
+			return Silhouette{}, nativeError(msg)
+		}
+		if n > len(out) {
+			out = make([]byte, n)
+			continue
+		}
+		var s Silhouette
+		err := json.Unmarshal(out[:n], &s)
+		return s, err
+	}
+}
+
+// IsValidDefinition reports whether New accepts custom definition JSON as a
+// Shape, without creating an avatar.
+func IsValidDefinition(definition string) (bool, error) {
+	if err := load(); err != nil {
+		return false, err
+	}
+	if definition == "" {
+		return false, nil
+	}
+	in := []byte(definition)
+	return native.isValidDefinition(&in[0], len(in)) == 1, nil
+}
+
 func nativeError(msg [512]byte) error {
 	return fmt.Errorf("mascot: %s", bytes.TrimRight(msg[:], "\x00"))
 }
 
 var native struct {
-	new    func(*byte, int, *[512]byte) uintptr
-	render func(uintptr, *byte, int, *byte, int, *[512]byte) uintptr
-	close  func(uintptr)
+	new               func(*byte, int, *[512]byte) uintptr
+	render            func(uintptr, *byte, int, *byte, int, *[512]byte) uintptr
+	close             func(uintptr)
+	silhouette        func(*byte, int, *byte, int, *[512]byte) uintptr
+	isValidDefinition func(*byte, int) uintptr
 }
 var load = sync.OnceValue(func() error {
 	path := os.Getenv("BOT_MASCOT_DYLIB")
@@ -180,7 +242,7 @@ var load = sync.OnceValue(func() error {
 	if err != nil {
 		return fmt.Errorf("mascot: load %s: %w", path, err)
 	}
-	for name, fn := range map[string]any{"mascot_v1_new": &native.new, "mascot_v1_render": &native.render, "mascot_v1_close": &native.close} {
+	for name, fn := range map[string]any{"mascot_v1_new": &native.new, "mascot_v1_render": &native.render, "mascot_v1_close": &native.close, "mascot_v1_silhouette": &native.silhouette, "mascot_v1_is_valid_definition": &native.isValidDefinition} {
 		addr, err := purego.Dlsym(lib, name)
 		if err != nil {
 			purego.Dlclose(lib)

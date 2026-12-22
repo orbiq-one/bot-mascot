@@ -47,6 +47,16 @@ let img = renderer.render(&mug, &opts, Material::Fluffy, 256).unwrap();
 let straight_rgba = img.to_straight_rgba();
 ```
 
+## Get the silhouette
+
+`Silhouette::new(&definition)` merges the body's subpaths into one outline of `M`, `L`, `Q`, `C` and `Z` segments and gives the two resting eyes, for drawing the avatar yourself. It is part of `bot-mascot-core` and renders nothing:
+
+```rust
+let mug = bot_mascot_core::Silhouette::new(&get_example("mug").unwrap())?;
+let svg_path = mug.outline_path();
+let [left, right] = mug.eyes;
+```
+
 ## Real-time rendering and `wgpu` integration
 
 - For animation loops, create a `PreparedAvatar` once per avatar definition and reuse it across frames instead of re-preparing geometry on every tick.

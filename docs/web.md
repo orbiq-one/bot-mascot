@@ -46,4 +46,15 @@ avatar.update({ state: 'done', mood: 'happy' });
 avatar.destroy();
 ```
 
+## Draw the silhouette yourself
+
+`avatarSilhouette` returns a merged outline and the two resting eyes of a built-in avatar's id or a definition, in the `0 0 100 100` viewBox. It throws on invalid input and needs no DOM:
+
+```ts
+import { avatarSilhouette } from '@orbiq-one/bot-mascot/mount';
+
+const { outline, eyes } = avatarSilhouette(wasm, 'mug');
+ctx.stroke(new Path2D(outline));
+```
+
 See [Development](development.md#rebuild-the-wasm-package) if you need to rebuild the WASM package from Rust source.

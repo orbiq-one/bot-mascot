@@ -3,6 +3,8 @@ package mascot_test
 import (
 	"bytes"
 	"image"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -100,5 +102,67 @@ func TestInvalidOptions(t *testing.T) {
 			a.Close()
 			t.Errorf("accepted %+v", opt)
 		}
+	}
+}
+
+const custom = `{"version":1,"id":"custom","name":"Test","body":{"path":"M15 20 L85 20 L85 80 L15 80 Z"},"eyes":{"x":50,"y":48,"spacing":20,"scale":1}}`
+
+func TestSilhouette(t *testing.T) {
+	for _, shape := range []string{"controller", "barbell", "mug", "lightbulb", "chat", "sprout", "watering-can"} {
+		s, err := mascot.NewSilhouette(shape)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(s.Outline, "M") || !strings.HasSuffix(s.Outline, "Z") || s.Eyes[0].X >= s.Eyes[1].X {
+			t.Errorf("%s: %+v", shape, s)
+		}
+	}
+	s, err := mascot.NewSilhouette(custom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := mascot.Silhouette{
+		Outline: "M15 20L85 20L85 80L15 80Z",
+		Eyes:    [2]mascot.Rect{{X: 38, Y: 42.5, Width: 4, Height: 11}, {X: 58, Y: 42.5, Width: 4, Height: 11}},
+	}
+	if s != want {
+		t.Errorf("got %+v, want %+v", s, want)
+	}
+	for shape, msg := range map[string]string{"": "empty shape", "unicorn": "unknown shape", "{": "EOF"} {
+		if _, err := mascot.NewSilhouette(shape); err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("%q: got %v", shape, err)
+		}
+	}
+}
+
+func TestSilhouetteConcurrently(t *testing.T) {
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if _, err := mascot.NewSilhouette("mug"); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestCustomDefinition(t *testing.T) {
+	for definition, want := range map[string]bool{custom: true, "mug": false, "": false} {
+		if got, err := mascot.IsValidDefinition(definition); err != nil || got != want {
+			t.Errorf("%q: got %v, %v", definition, got, err)
+		}
+	}
+	a, err := mascot.New(mascot.Options{Shape: custom, Size: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	img, err := a.Render(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.RGBAAt(32, 40).A != 255 {
+		t.Error("the custom body is missing")
 	}
 }

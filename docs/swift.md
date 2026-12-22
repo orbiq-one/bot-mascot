@@ -46,6 +46,39 @@ struct AssistantStatus: View {
 }
 ```
 
+## Draw the silhouette yourself
+
+`BotSilhouette` gives you a mascot's outline and resting eyes as plain geometry, in a 100 × 100 space with y down. It takes the same `shape` values as `BotAvatar`, needs no view or GPU, and throws for an unknown ID or an invalid definition. This strokes it into a template image for a menu bar item:
+
+```swift
+import AppKit
+import BotMascot
+
+func menuBarIcon(shape: String) throws -> NSImage {
+    let silhouette = try BotSilhouette(shape: shape)
+    let side: CGFloat = 18, line: CGFloat = 1.4
+    let box = silhouette.outline.boundingBoxOfPath
+    let scale = (side - line) / max(box.width, box.height)
+    // Flipped, because the silhouette's y axis points down.
+    let image = NSImage(size: NSSize(width: side, height: side), flipped: true) { _ in
+        guard let context = NSGraphicsContext.current?.cgContext else { return false }
+        context.translateBy(x: side / 2, y: side / 2)
+        context.scaleBy(x: scale, y: scale)
+        context.translateBy(x: -box.midX, y: -box.midY)
+        context.setLineWidth(line / scale)
+        context.setLineJoin(.round)
+        context.addPath(silhouette.outline)
+        context.strokePath()
+        for eye in silhouette.eyes { context.fillEllipse(in: eye) }
+        return true
+    }
+    image.isTemplate = true
+    return image
+}
+```
+
+The outline is already merged, so stroking it draws no lines inside the body. The eyes have the size the definition gives them; enlarge them if they get lost at small sizes.
+
 ## Behavior & platform notes
 
 - The view updates in place as state and mood change. Rendering runs off the main thread and pauses when the view disappears or the scene becomes inactive.

@@ -1,8 +1,8 @@
 //! Versioned native ABI for Go and Swift; see `include/bot_mascot.h`.
 use bot_mascot_core::path::parse_path;
 use bot_mascot_core::{
-    AvatarDefinition, AvatarMood, AvatarState, GazeTarget, RenderOptions, StateInput, get_example,
-    validate_avatar_value,
+    AvatarDefinition, AvatarMood, AvatarState, GazeTarget, RenderOptions, Silhouette, StateInput,
+    get_example, validate_avatar_value,
 };
 use bot_mascot_render::{AvatarRenderer, Material};
 use serde::Deserialize;
@@ -108,6 +108,39 @@ fn custom_definition(json: &[u8]) -> Result<AvatarDefinition, String> {
         .map_err(|errors| errors.join("; "))
 }
 
+/// A `shape` value: a preset ID, or a string containing custom definition JSON.
+fn shape_definition(shape: &str) -> Result<AvatarDefinition, String> {
+    if shape.trim_start().starts_with('{') {
+        custom_definition(shape.as_bytes())
+    } else {
+        get_example(shape).ok_or_else(|| format!("unknown shape: {shape}"))
+    }
+}
+
+// Safety: shape points to len readable bytes and out to capacity writable bytes. All pointer
+// arguments are disjoint.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mascot_v1_silhouette(
+    shape: *const u8,
+    len: usize,
+    out: *mut u8,
+    capacity: usize,
+    error: &mut [u8; 512],
+) -> usize {
+    guard(error, || {
+        if shape.is_null() || len == 0 || len > MAX_DEFINITION_BYTES {
+            return Err("expected a shape of at most 32 KiB".into());
+        }
+        let shape = std::str::from_utf8(unsafe { std::slice::from_raw_parts(shape, len) })
+            .map_err(|e| e.to_string())?;
+        let json = Silhouette::new(&shape_definition(shape)?)?.to_json();
+        if json.len() <= capacity && !out.is_null() {
+            unsafe { std::ptr::copy_nonoverlapping(json.as_ptr(), out, json.len()) };
+        }
+        Ok(json.len())
+    })
+}
+
 // Safety: for nonzero len within the limit, json points to len readable bytes.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mascot_v1_is_valid_definition(json: *const u8, len: usize) -> usize {
@@ -133,11 +166,7 @@ unsafe extern "C" fn mascot_v1_new(json: *const u8, len: usize, error: &mut [u8;
         if !(1..=4096).contains(&opts.size) {
             return Err("size must be 1..4096".into());
         }
-        let shape = if opts.shape.trim_start().starts_with('{') {
-            custom_definition(opts.shape.as_bytes())?
-        } else {
-            get_example(&opts.shape).ok_or_else(|| format!("unknown shape: {}", opts.shape))?
-        };
+        let shape = shape_definition(&opts.shape)?;
         let avatar = Avatar {
             renderer: AvatarRenderer::new(),
             shape,
@@ -262,6 +291,84 @@ mod tests {
             }
             assert_ne!(error[0], 0);
         }
+    }
+
+    fn silhouette(shape: &str, capacity: usize) -> Result<(usize, Vec<u8>), String> {
+        let mut out = vec![0xaa; capacity];
+        let mut error = [0; 512];
+        let n = unsafe {
+            mascot_v1_silhouette(shape.as_ptr(), shape.len(), out.as_mut_ptr(), capacity, &mut error)
+        };
+        if n == 0 {
+            let end = error.iter().position(|&b| b == 0).unwrap();
+            assert_ne!(end, 0, "a failure needs a diagnostic");
+            return Err(String::from_utf8(error[..end].to_vec()).unwrap());
+        }
+        assert_eq!(error[0], 0);
+        Ok((n, out))
+    }
+
+    fn silhouette_json(shape: &str) -> Value {
+        let (n, out) = silhouette(shape, 16 * 1024).unwrap();
+        serde_json::from_slice(&out[..n]).unwrap()
+    }
+
+    #[test]
+    fn silhouette_describes_presets_and_custom_definitions() {
+        for def in bot_mascot_core::examples() {
+            let json = silhouette_json(&def.id);
+            let outline = json["outline"].as_str().unwrap();
+            assert!(outline.starts_with('M') && outline.ends_with('Z'), "{}: {outline}", def.id);
+            assert!(outline.bytes().all(|b| b"MLQCZ-. 0123456789".contains(&b)), "{outline}");
+            assert_eq!(json["eyes"].as_array().unwrap().len(), 2);
+        }
+        let custom = silhouette_json(&definition(RECTANGLE).to_string());
+        assert_eq!(custom["outline"], "M15 20L85 20L85 80L15 80Z");
+        let eye = &custom["eyes"][0];
+        let near = |k: &str, v: f64| (eye[k].as_f64().unwrap() - v).abs() < 1e-9;
+        // 4 x 11 at scale 1, around (57 - 22 / 2, 48).
+        assert!(near("x", 43.6) && near("y", 41.4) && near("width", 4.8) && near("height", 13.2), "{eye}");
+    }
+
+    #[test]
+    fn silhouette_reports_the_size_it_needs() {
+        let (needed, out) = silhouette("mug", 16).unwrap();
+        assert!(needed > 16);
+        assert!(out.iter().all(|&b| b == 0xaa), "a short buffer stays untouched");
+        let (n, out) = silhouette("mug", needed).unwrap();
+        assert_eq!(n, needed);
+        assert!(serde_json::from_slice::<Value>(&out).is_ok());
+        // Asking for the size alone takes no buffer.
+        let mut error = [0; 512];
+        let n = unsafe { mascot_v1_silhouette("mug".as_ptr(), 3, std::ptr::null_mut(), 0, &mut error) };
+        assert_eq!(n, needed);
+    }
+
+    #[test]
+    fn silhouette_rejects_what_creation_rejects() {
+        let invalid = [
+            ("unicorn".to_string(), "unknown shape: unicorn"),
+            ("{ malformed JSON }".into(), "key must be a string"),
+            (definition("M15 20 H85 V80 Z").to_string(), "absolute M/L/Q/C/Z"),
+            (definition(RECTANGLE).to_string().replace("\"y\":48", "\"y\":90"), "eyes must sit inside"),
+            (format!("{:32769}", definition(RECTANGLE).to_string()), "at most 32 KiB"),
+            (String::new(), "at most 32 KiB"),
+        ];
+        for (shape, expected) in invalid {
+            let message = silhouette(&shape, 1024).unwrap_err();
+            assert!(message.contains(expected), "{message}");
+            assert_eq!(create_custom(&shape, &mut [0; 512]), 0, "{shape:.60}");
+        }
+    }
+
+    #[test]
+    fn silhouettes_can_be_made_on_many_threads() {
+        let expected = silhouette_json("mug");
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| assert_eq!(silhouette_json("mug"), expected));
+            }
+        });
     }
 
     #[test]

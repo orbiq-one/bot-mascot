@@ -12,7 +12,7 @@ use bot_mascot_core::{
     avatar_frame, examples as core_examples, get_example as core_get_example, pointer_gaze,
     render_avatar_scene, render_avatar_svg, scene_frame, validate_avatar_value, Animator,
     AnimatorInput, AvatarDefinition, AvatarMood, AvatarMotion, AvatarState, EyeMark, FrameShape,
-    GazeTarget, PreparedAvatar, Rect, RenderOptions, StateInput, ValidationResult, ViewRotation,
+    GazeTarget, PreparedAvatar, Rect, RenderOptions, Silhouette, StateInput, ValidationResult, ViewRotation,
     DEFAULT_COLOR, DEFAULT_DEPTH, DEFAULT_EYE_COLOR,
 };
 use bot_mascot_render::fluffy::{build_mesh, dye_ramp, MeshOptions};
@@ -120,6 +120,18 @@ pub fn render_avatar_svg_wasm(
     let def = parse_def(definition_json)?;
     let opts = parse_opts(options_json)?;
     render_avatar_svg(&def, &opts).map_err(|e| JsValue::from_str(&e))
+}
+
+/// The static silhouette of a built-in avatar's id or a definition's JSON:
+/// `{"outline": "M…Z", "eyes": [{"x", "y", "width", "height"}, …]}`.
+#[wasm_bindgen(js_name = avatarSilhouetteJson)]
+pub fn avatar_silhouette_json(shape: &str) -> Result<String, JsValue> {
+    let def = if shape.trim_start().starts_with('{') {
+        parse_def(shape)?
+    } else {
+        core_get_example(shape).ok_or_else(|| JsValue::from_str(&format!("unknown shape: {shape}")))?
+    };
+    Silhouette::new(&def).map(|s| s.to_json()).map_err(|e| JsValue::from_str(&e))
 }
 
 #[wasm_bindgen(js_name = avatarFrameJson)]

@@ -14,6 +14,7 @@ pub mod motion;
 pub mod path;
 pub mod render;
 pub mod seams;
+pub mod silhouette;
 pub mod types;
 pub mod validate;
 pub mod volume;
@@ -34,6 +35,7 @@ pub use render::{
     FrameSurface, Matrix, PreparedAvatar, RibbonGradient, SceneEye, SceneFrame, SurfaceEye,
     ViewBasis, DEFAULT_COLOR, DEFAULT_DEPTH, DEFAULT_EYE_COLOR,
 };
+pub use silhouette::Silhouette;
 pub use types::{
     AvatarBody, AvatarDefinition, AvatarEyes, AvatarMood, AvatarMotion, AvatarMotionBlend,
     AvatarState, BlendFrom, Box2D, GazeTarget, MoodState, RenderOptions, StateInput,

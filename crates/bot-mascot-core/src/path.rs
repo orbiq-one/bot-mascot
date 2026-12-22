@@ -479,7 +479,21 @@ pub fn serialize_path(segs: &[Segment]) -> String {
     out
 }
 
-fn sample_arc(
+/// An elliptical arc around its center: `at(t)` for `t` from `t1` to `t1 + dt`.
+struct ArcCenter {
+    cx: f64,
+    cy: f64,
+    rx: f64,
+    ry: f64,
+    cos: f64,
+    sin: f64,
+    t1: f64,
+    dt: f64,
+}
+
+/// SVG endpoint to center form; `None` for an arc that is a straight line.
+#[allow(clippy::too_many_arguments)]
+fn arc_center(
     x0: f64,
     y0: f64,
     mut rx: f64,
@@ -489,11 +503,9 @@ fn sample_arc(
     sweep: u8,
     x: f64,
     y: f64,
-    out: &mut Vec<Point>,
-) {
+) -> Option<ArcCenter> {
     if rx == 0.0 || ry == 0.0 || (x0 == x && y0 == y) {
-        out.push([x, y]);
-        return;
+        return None;
     }
     let phi = rot * std::f64::consts::PI / 180.0;
     let cos = phi.cos();
@@ -534,6 +546,28 @@ fn sample_arc(
     if sweep != 0 && dt < 0.0 {
         dt += 2.0 * std::f64::consts::PI;
     }
+    Some(ArcCenter { cx, cy, rx, ry, cos, sin, t1, dt })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sample_arc(
+    x0: f64,
+    y0: f64,
+    rx: f64,
+    ry: f64,
+    rot: f64,
+    large: u8,
+    sweep: u8,
+    x: f64,
+    y: f64,
+    out: &mut Vec<Point>,
+) {
+    let Some(ArcCenter { cx, cy, rx, ry, cos, sin, t1, dt }) =
+        arc_center(x0, y0, rx, ry, rot, large, sweep, x, y)
+    else {
+        out.push([x, y]);
+        return;
+    };
     let step = 2.0 * (1.0 - FLATNESS / rx.max(ry)).max(-1.0).acos();
     let steps = ((dt.abs() / step).ceil() as usize).clamp(4, 256);
     for k in 1..=steps {
@@ -542,6 +576,38 @@ fn sample_arc(
         let ey = ry * t.sin();
         out.push([cos * ex - sin * ey + cx, sin * ex + cos * ey + cy]);
     }
+}
+
+/// An arc as cubics of a quarter turn at most, each `[control, control, end]`: within 0.03 % of the
+/// radius. An arc that is a straight line gives just `[end]`.
+pub(crate) fn arc_to_cubics(
+    from: Point,
+    rx: f64,
+    ry: f64,
+    rot: f64,
+    large: u8,
+    sweep: u8,
+    to: Point,
+) -> Vec<Vec<Point>> {
+    let Some(a) = arc_center(from[0], from[1], rx, ry, rot, large, sweep, to[0], to[1]) else {
+        return vec![vec![to]];
+    };
+    let n = ((a.dt.abs() / std::f64::consts::FRAC_PI_2 - 1e-9).ceil() as usize).max(1);
+    let step = a.dt / n as f64;
+    let k = 4.0 / 3.0 * (step / 4.0).tan();
+    // A point `along` the tangent from the arc at `t`, in units of the radii.
+    let at = |t: f64, along: f64| -> Point {
+        let ex = a.rx * (t.cos() - along * t.sin());
+        let ey = a.ry * (t.sin() + along * t.cos());
+        [a.cos * ex - a.sin * ey + a.cx, a.sin * ex + a.cos * ey + a.cy]
+    };
+    (0..n)
+        .map(|i| {
+            let t = a.t1 + step * i as f64;
+            let end = if i + 1 == n { to } else { at(t + step, 0.0) };
+            vec![at(t, k), at(t + step, -k), end]
+        })
+        .collect()
 }
 
 /// Flatten into closed polygons, one per subpath.

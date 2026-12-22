@@ -1927,6 +1927,13 @@ function resolveReduced(setting) {
     return setting;
   return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 }
+function avatarSilhouette(wasm, shape) {
+  try {
+    return JSON.parse(wasm.avatarSilhouetteJson(typeof shape === "string" ? shape : JSON.stringify(shape)));
+  } catch (e) {
+    throw e instanceof Error ? e : new Error(String(e));
+  }
+}
 function mountAvatar(wasm, element, initial) {
   let opts = { ...initial };
   let destroyed = false;
@@ -2083,6 +2090,7 @@ function mountAvatar(wasm, element, initial) {
   };
 }
 export {
+  avatarSilhouette,
   fluffy,
   glass,
   matte,

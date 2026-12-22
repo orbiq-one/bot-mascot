@@ -73,6 +73,7 @@ export interface WasmAvatarHandle {
     free(): void;
 }
 export interface WasmBindings {
+    avatarSilhouetteJson(shape: string): string;
     dyeRampRgba(colorHex: string): Uint8Array;
     pointerGaze(px: number, py: number, left: number, top: number, width: number, height: number, originX: number, originY: number): Float64Array | number[];
     WasmAvatar: new (definitionJson: string, depth?: number) => WasmAvatarHandle;
@@ -81,6 +82,23 @@ export interface WasmBindings {
         free(): void;
     };
 }
+export interface AvatarSilhouette {
+    /** Closed, non-overlapping subpaths as SVG path data: absolute M, L, Q, C and Z only. */
+    outline: string;
+    /** The left and right eye: open, neutral, and as the definition sizes them. */
+    eyes: {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+    }[];
+}
+/**
+ * The static silhouette of a built-in avatar (by id) or a definition, in the 0 0 100 100 viewBox:
+ * its body merged into one outline, and its resting eyes. Needs no DOM or canvas.
+ * Throws an `Error` for an unknown id or an invalid definition.
+ */
+export declare function avatarSilhouette(wasm: Pick<WasmBindings, 'avatarSilhouetteJson'>, shape: string | AvatarDefinition): AvatarSilhouette;
 /**
  * Mount a live or still avatar into `element` using the zero-JSON Rust/WASM renderer.
  */

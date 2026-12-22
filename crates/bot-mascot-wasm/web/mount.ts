@@ -102,6 +102,7 @@ export interface WasmAvatarHandle {
 }
 
 export interface WasmBindings {
+  avatarSilhouetteJson(shape: string): string;
   dyeRampRgba(colorHex: string): Uint8Array;
   pointerGaze(
     px: number,
@@ -138,6 +139,29 @@ function materialNameOf(m: AvatarMaterial | undefined): 'flat' | 'fluffy' | 'gla
 function resolveReduced(setting: boolean | 'system' | undefined): boolean {
   if (typeof setting === 'boolean') return setting;
   return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
+
+export interface AvatarSilhouette {
+  /** Closed, non-overlapping subpaths as SVG path data: absolute M, L, Q, C and Z only. */
+  outline: string;
+  /** The left and right eye: open, neutral, and as the definition sizes them. */
+  eyes: { x: number; y: number; width: number; height: number }[];
+}
+
+/**
+ * The static silhouette of a built-in avatar (by id) or a definition, in the 0 0 100 100 viewBox:
+ * its body merged into one outline, and its resting eyes. Needs no DOM or canvas.
+ * Throws an `Error` for an unknown id or an invalid definition.
+ */
+export function avatarSilhouette(
+  wasm: Pick<WasmBindings, 'avatarSilhouetteJson'>,
+  shape: string | AvatarDefinition,
+): AvatarSilhouette {
+  try {
+    return JSON.parse(wasm.avatarSilhouetteJson(typeof shape === 'string' ? shape : JSON.stringify(shape)));
+  } catch (e) {
+    throw e instanceof Error ? e : new Error(String(e));
+  }
 }
 
 /**

@@ -33,6 +33,10 @@ if err != nil {
 return png.Encode(w, frame) // w is an io.Writer.
 ```
 
+`Shape` also takes custom v1 definition JSON; `mascot.IsValidDefinition` checks it without creating an avatar.
+
+`mascot.NewSilhouette(shape)` returns the avatar's merged outline as SVG path data and its two resting eyes, in a 100 × 100 space with y down, for drawing it yourself.
+
 Keep the avatar open across frames to reuse the renderer. GPU materials read pixels back to CPU memory before display.
 
 ## Distributing a macOS app

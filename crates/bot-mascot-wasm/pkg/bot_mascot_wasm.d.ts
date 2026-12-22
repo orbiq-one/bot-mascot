@@ -101,6 +101,12 @@ export class WasmAvatarRenderer {
 export function avatarFrameJson(definition_json: string, options_json?: string | null): string;
 
 /**
+ * The static silhouette of a built-in avatar's id or a definition's JSON:
+ * `{"outline": "M…Z", "eyes": [{"x", "y", "width", "height"}, …]}`.
+ */
+export function avatarSilhouetteJson(shape: string): string;
+
+/**
  * Compute the 96x1 RGBA OKLCH dye ramp for a hex color (used by WebGL2 fluffy shader).
  */
 export function dyeRampRgba(color_hex: string): Uint8Array;
@@ -135,6 +141,7 @@ export interface InitOutput {
     readonly __wbg_wasmavatar_free: (a: number, b: number) => void;
     readonly __wbg_wasmavatarrenderer_free: (a: number, b: number) => void;
     readonly avatarFrameJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly avatarSilhouetteJson: (a: number, b: number) => [number, number, number, number];
     readonly dyeRampRgba: (a: number, b: number) => [number, number];
     readonly examplesJson: () => [number, number];
     readonly fluffymeshdata_coarseCount: (a: number) => number;

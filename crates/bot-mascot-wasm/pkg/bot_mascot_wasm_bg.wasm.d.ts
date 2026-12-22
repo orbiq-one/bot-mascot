@@ -6,6 +6,7 @@ export const __wbg_glasssdfdata_free: (a: number, b: number) => void;
 export const __wbg_wasmavatar_free: (a: number, b: number) => void;
 export const __wbg_wasmavatarrenderer_free: (a: number, b: number) => void;
 export const avatarFrameJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+export const avatarSilhouetteJson: (a: number, b: number) => [number, number, number, number];
 export const dyeRampRgba: (a: number, b: number) => [number, number];
 export const examplesJson: () => [number, number];
 export const fluffymeshdata_coarseCount: (a: number) => number;

@@ -533,6 +533,33 @@ export function avatarFrameJson(definition_json, options_json) {
 }
 
 /**
+ * The static silhouette of a built-in avatar's id or a definition's JSON:
+ * `{"outline": "M…Z", "eyes": [{"x", "y", "width", "height"}, …]}`.
+ * @param {string} shape
+ * @returns {string}
+ */
+export function avatarSilhouetteJson(shape) {
+    let deferred3_0;
+    let deferred3_1;
+    try {
+        const ptr0 = passStringToWasm0(shape, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.avatarSilhouetteJson(ptr0, len0);
+        var ptr2 = ret[0];
+        var len2 = ret[1];
+        if (ret[3]) {
+            ptr2 = 0; len2 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred3_0 = ptr2;
+        deferred3_1 = len2;
+        return getStringFromWasm0(ptr2, len2);
+    } finally {
+        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+    }
+}
+
+/**
  * Compute the 96x1 RGBA OKLCH dye ramp for a hex color (used by WebGL2 fluffy shader).
  * @param {string} color_hex
  * @returns {Uint8Array}
