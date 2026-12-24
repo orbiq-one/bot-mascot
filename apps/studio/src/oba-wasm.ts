@@ -4,6 +4,7 @@
  */
 import initWasmModule, * as wasm from '@orbiq-one/bot-mascot-wasm';
 import {
+  avatarSilhouette as wasmAvatarSilhouette,
   mountAvatar as mountWasmAvatar,
   fluffy,
   glass,
@@ -15,12 +16,13 @@ import {
   type AvatarMaterial,
   type AvatarMood,
   type AvatarOptions,
+  type AvatarSilhouette,
   type AvatarState,
   type MountedAvatar,
 } from '@orbiq-one/bot-mascot-wasm/mount';
 
 export { fluffy, glass, matte, metal, soft };
-export type { AvatarDefinition, AvatarDetail, AvatarMaterial, AvatarMood, AvatarOptions, AvatarState, MountedAvatar };
+export type { AvatarDefinition, AvatarDetail, AvatarMaterial, AvatarMood, AvatarOptions, AvatarSilhouette, AvatarState, MountedAvatar };
 
 export const DEFAULT_COLOR = '#ff6a1a';
 export const DEFAULT_EYE_COLOR = '#151515';
@@ -76,6 +78,11 @@ export function validateAvatar(input: unknown): ValidationResult {
 
 export function renderAvatarSvg(definition: AvatarDefinition, options: RenderOptions = {}): string {
   return wasm.renderAvatarSvg(JSON.stringify(definition), JSON.stringify(options));
+}
+
+/** The body merged into one outline, and the resting eyes. Throws if the definition is invalid. */
+export function avatarSilhouette(definition: AvatarDefinition): AvatarSilhouette {
+  return wasmAvatarSilhouette(wasm, definition);
 }
 
 export function isState(value: unknown): value is AvatarState {

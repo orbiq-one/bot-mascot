@@ -5,6 +5,7 @@ import { Actions } from "./studio/Actions";
 import { BotPanel, type LibraryEntry } from "./studio/BotPanel";
 import { usePrefersReducedMotion, useStoredState } from "./studio/hooks";
 import { ImportModal } from "./studio/ImportModal";
+import { OutlineModal } from "./studio/OutlineModal";
 import { PALETTE, colorOf, defaultColor, withColor, type LookState } from "./studio/look";
 import { readShare } from "./studio/share";
 import { Settings } from "./studio/Settings";
@@ -63,6 +64,8 @@ export function Studio({ look, setLook }: { look: LookState; setLook: Dispatch<S
   const [yoursDefs, setYoursDefs] = useStoredState<AvatarDefinition[]>("open-bot-avatar:yours", [], reviveLibrary);
   const [selectedKey, setSelectedKey] = useState<string>(OPENING);
   const [importOpen, setImportOpen] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const closeOutline = useCallback(() => setOutlineOpen(false), []);
   const [view, setView] = useState<ViewAngle>(FRONT);
 
   const systemReduced = usePrefersReducedMotion();
@@ -169,7 +172,7 @@ export function Studio({ look, setLook }: { look: LookState; setLook: Dispatch<S
           onMood={(mood) => patchLook({ mood })}
           onMaterial={(material) => patchLook({ material })}
         >
-          <Actions entry={selected} color={color} material={look.material} state={look.state} mood={look.mood} onRemove={removeEntry} />
+          <Actions entry={selected} color={color} material={look.material} state={look.state} mood={look.mood} onOutline={() => setOutlineOpen(true)} onRemove={removeEntry} />
         </Stage>
 
         <section className="picker" aria-label="Avatar library">
@@ -205,6 +208,7 @@ export function Studio({ look, setLook }: { look: LookState; setLook: Dispatch<S
         </section>
       </main>
       <ImportModal open={importOpen} onClose={() => setImportOpen(false)} onImport={importDefinitions} />
+      {outlineOpen ? <OutlineModal definition={selected.definition} onClose={closeOutline} /> : null}
     </div>
   );
 }

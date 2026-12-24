@@ -7,8 +7,8 @@ import type { LookState } from "./look";
 import { shareLink } from "./share";
 import { Icon, MenuButton } from "./ui";
 
-/** Export and Copy for the avatar on the stage, each offering its two versions, and Remove for one of yours. */
-export function Actions({ entry, color, material, state, mood, onRemove }: { entry: LibraryEntry; color: string; material: LookState["material"]; state: LookState["state"]; mood: LookState["mood"]; onRemove: (key: string) => void }) {
+/** Export and Copy for the avatar on the stage, each offering its two versions, its outline, and Remove for one of yours. */
+export function Actions({ entry, color, material, state, mood, onOutline, onRemove }: { entry: LibraryEntry; color: string; material: LookState["material"]; state: LookState["state"]; mood: LookState["mood"]; onOutline: () => void; onRemove: (key: string) => void }) {
   const [copied, flashCopied] = useFlash();
   const [problem, setProblem] = useState<string | null>(null);
   const { definition } = entry;
@@ -59,6 +59,9 @@ export function Actions({ entry, color, material, state, mood, onRemove }: { ent
             },
           ]}
         />
+        <button type="button" className="btn btn-sm" aria-haspopup="dialog" onClick={onOutline}>
+          Outline
+        </button>
         {entry.source === "yours" ? (
           <button type="button" className="btn btn-sm btn-icon" onClick={() => onRemove(entry.key)} aria-label={`Remove ${definition.name}`} title={`Remove ${definition.name}`}>
             <Icon name="trash" />

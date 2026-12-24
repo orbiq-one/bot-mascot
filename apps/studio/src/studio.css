@@ -649,6 +649,23 @@
       transform: scale(0.96);
     }
 
+    /* Outline modal */
+
+    .outline-preview {
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      border-radius: 16px;
+      color: var(--text);
+      background: var(--bg);
+    }
+
+    .outline-preview svg {
+      display: block;
+      width: min(100%, 200px);
+      height: auto;
+    }
+
     .form {
       display: flex;
       flex-direction: column;
