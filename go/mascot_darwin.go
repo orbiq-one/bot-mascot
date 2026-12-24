@@ -190,8 +190,8 @@ type Silhouette struct {
 	Eyes [2]Rect `json:"eyes"`
 }
 
-// NewSilhouette describes a built-in avatar or custom definition JSON, the same
-// values as Options.Shape. It needs no Avatar or GPU and is safe for concurrent
+// NewSilhouette describes a built-in avatar or definition JSON: the values of
+// Options.Shape, or a version 2 Options.Definition. It needs no Avatar or GPU and is safe for concurrent
 // use.
 func NewSilhouette(shape string) (Silhouette, error) {
 	if shape == "" {

@@ -47,7 +47,7 @@ An invalid definition returns an error that names each problem. `Detail: mascot.
 
 `Shape` also takes custom v1 definition JSON; `mascot.IsValidDefinition` checks it without creating an avatar.
 
-`mascot.NewSilhouette(shape)` returns the avatar's merged outline as SVG path data and its two resting eyes, in a 100 × 100 space with y down, for drawing it yourself.
+`mascot.NewSilhouette(shape)` takes the same `Shape` values or version 2 definition JSON. It returns the avatar's merged outline as SVG path data and its two resting eyes, in a 100 × 100 space with y down, for drawing it yourself.
 
 Keep the avatar open across frames to reuse the renderer. GPU materials read pixels back to CPU memory before display.
 

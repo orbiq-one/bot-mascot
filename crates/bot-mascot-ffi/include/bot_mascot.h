@@ -25,8 +25,8 @@ uintptr_t mascot_v1_new(const uint8_t *json, size_t len, uint8_t error[512]);
 uintptr_t mascot_v1_is_valid_definition(const uint8_t *json, size_t len);
 
 // Describe the static silhouette of a shape: UTF-8, up to 32 KiB, a preset ID
-// or custom definition JSON, with the same values and validation as shape in
-// mascot_v1_new. Writes UTF-8 JSON without a terminating NUL to out:
+// or definition JSON, validated as in mascot_v1_new: v1 (id "custom") like
+// shape, v2 like definition. Writes UTF-8 JSON without a terminating NUL to out:
 //   {"outline":"M14 72L...Z","eyes":[{"x":..,"y":..,"width":..,"height":..},..]}
 // in the 0..100 viewBox, y down. The outline is the body's subpaths merged into
 // closed, non-overlapping ones, holes included, as SVG path data that uses only

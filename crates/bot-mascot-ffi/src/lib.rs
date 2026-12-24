@@ -127,6 +127,20 @@ fn shape_definition(shape: &str) -> Result<AvatarDefinition, String> {
     }
 }
 
+/// What a silhouette can describe: a `shape` value, or version 2 definition JSON, which
+/// `mascot_v1_new` takes as `definition`.
+fn silhouette_definition(shape: &str) -> Result<AvatarDefinition, String> {
+    if shape.trim_start().starts_with('{') {
+        let value: Value = serde_json::from_str(shape).map_err(|e| e.to_string())?;
+        if value["version"].as_f64() == Some(2.0) {
+            return validate_avatar_value(&value)
+                .ok_value()
+                .map_err(|e| format!("invalid definition: {}", e.join("; ")));
+        }
+    }
+    shape_definition(shape)
+}
+
 // Safety: shape points to len readable bytes and out to capacity writable bytes. All pointer
 // arguments are disjoint.
 #[unsafe(no_mangle)]
@@ -143,7 +157,7 @@ unsafe extern "C" fn mascot_v1_silhouette(
         }
         let shape = std::str::from_utf8(unsafe { std::slice::from_raw_parts(shape, len) })
             .map_err(|e| e.to_string())?;
-        let json = Silhouette::new(&shape_definition(shape)?)?.to_json();
+        let json = Silhouette::new(&silhouette_definition(shape)?)?.to_json();
         if json.len() <= capacity && !out.is_null() {
             unsafe { std::ptr::copy_nonoverlapping(json.as_ptr(), out, json.len()) };
         }
@@ -345,6 +359,20 @@ mod tests {
         let near = |k: &str, v: f64| (eye[k].as_f64().unwrap() - v).abs() < 1e-9;
         // 4 x 11 at scale 1, around (57 - 22 / 2, 48).
         assert!(near("x", 43.6) && near("y", 41.4) && near("width", 4.8) && near("height", 13.2), "{eye}");
+    }
+
+    #[test]
+    fn silhouette_merges_the_parts_of_a_version_2_definition() {
+        let bear = include_str!("../../../gallery/bear.json");
+        let json = silhouette_json(bear);
+        let outline = json["outline"].as_str().unwrap();
+        assert_eq!(outline.matches('M').count(), 1, "{outline}");
+        assert_eq!(json["eyes"].as_array().unwrap().len(), 2);
+
+        let mut invalid: Value = serde_json::from_str(bear).unwrap();
+        invalid["eyes"]["y"] = 95.into();
+        let message = silhouette(&invalid.to_string(), 1024).unwrap_err();
+        assert!(message.contains("invalid definition"), "{message}");
     }
 
     #[test]

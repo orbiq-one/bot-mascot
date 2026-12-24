@@ -15,8 +15,8 @@ public struct BotSilhouette: Sendable {
     /// ``BotAvatar`` draws them larger where the body has room.
     public let eyes: [CGRect]
 
-    /// Describes a built-in `shape` ID or a v1 custom definition JSON string, the same values
-    /// ``BotAvatar`` takes. Throws for an unknown ID or an invalid definition.
+    /// Describes a built-in `shape` ID, or a v1 custom or version 2 definition JSON string.
+    /// Throws for an unknown ID or an invalid definition.
     public init(shape: String) throws {
         let data = try Self.describe(shape)
         let json = try JSONDecoder().decode(Description.self, from: data)

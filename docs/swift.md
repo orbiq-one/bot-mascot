@@ -56,7 +56,7 @@ Without a `color`, it uses the definition's own. `detail: .simple` draws the bod
 
 ## Draw the silhouette yourself
 
-`BotSilhouette` gives you a mascot's outline and resting eyes as plain geometry, in a 100 × 100 space with y down. It takes the same `shape` values as `BotAvatar`, needs no view or GPU, and throws for an unknown ID or an invalid definition. This strokes it into a template image for a menu bar item:
+`BotSilhouette` gives you a mascot's outline and resting eyes as plain geometry, in a 100 × 100 space with y down. It takes the same `shape` values as `BotAvatar` or version 2 definition JSON, needs no view or GPU, and throws for an unknown ID or an invalid definition. This strokes it into a template image for a menu bar item:
 
 ```swift
 import AppKit
