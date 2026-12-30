@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  studio:
+    name: Studio (typecheck & build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run build:studio
+
+  rust-core-ffi:
+    name: Rust (core & ffi)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: core-ffi
+          cache-on-failure: true
+      - run: cargo test --locked -p bot-mascot-core -p bot-mascot-ffi
+
+  rust-wasm:
+    name: Rust (wasm32 check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm
+          cache-on-failure: true
+      - run: cargo check --locked -p bot-mascot-wasm --target wasm32-unknown-unknown
+
+  apple:
+    name: Apple (render Metal & Swift)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: apple
+          cache-on-failure: true
+      - uses: actions/cache@v4
+        with:
+          path: .build
+          key: swift-${{ runner.os }}-${{ hashFiles('Package.swift', 'swift/Sources/**/*.swift', 'swift/Tests/**/*.swift') }}
+          restore-keys: swift-${{ runner.os }}-
+      - name: Test Rust renderer (Metal)
+        run: cargo test --locked -p bot-mascot-render
+      - name: Build single-arch XCFramework for Swift tests
+        run: |
+          cargo rustc --locked -p bot-mascot-ffi --lib --crate-type staticlib
+          rm -rf swift/BotMascotNative.xcframework
+          xcodebuild -create-xcframework \
+            -library target/debug/libbot_mascot_ffi.a \
+            -headers crates/bot-mascot-ffi/include \
+            -output swift/BotMascotNative.xcframework
+      - name: Test Swift package
+        run: swift test

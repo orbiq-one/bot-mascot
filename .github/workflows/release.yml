@@ -1,0 +1,136 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  xcframework:
+    name: Build Apple XCFramework (macOS + iOS)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: >-
+            aarch64-apple-darwin,
+            x86_64-apple-darwin,
+            aarch64-apple-ios,
+            aarch64-apple-ios-sim,
+            x86_64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-apple
+      - name: Build universal macOS + iOS XCFramework
+        run: ./swift/scripts/build-xcframework.sh --all
+      - name: Package XCFramework and compute SwiftPM checksum
+        run: |
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent \
+            swift/BotMascotNative.xcframework \
+            dist/BotMascotNative.xcframework.zip
+          swift package compute-checksum dist/BotMascotNative.xcframework.zip \
+            > dist/BotMascotNative.xcframework.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-xcframework
+          path: dist/
+
+  wasm:
+    name: Build WASM package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-wasm
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+      - name: Resolve wasm-bindgen version from Cargo.lock
+        id: wbg
+        run: |
+          ver=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@${{ steps.wbg.outputs.version }}
+      - run: bun install --frozen-lockfile
+      - run: bun run build:wasm
+      - name: Package WASM tarball
+        run: |
+          mkdir -p dist
+          tar -czf dist/bot-mascot-wasm-pkg.tar.gz -C crates/bot-mascot-wasm pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-wasm
+          path: dist/
+
+  linux-ffi:
+    name: Build Linux FFI staticlib
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-linux-ffi
+      - name: Build release staticlib
+        run: cargo rustc --locked --release -p bot-mascot-ffi --lib --crate-type staticlib
+      - name: Package Linux FFI archive
+        run: |
+          mkdir -p dist stage/include
+          cp target/release/libbot_mascot_ffi.a stage/
+          cp crates/bot-mascot-ffi/include/bot_mascot.h stage/include/
+          tar -czf dist/bot-mascot-ffi-linux-x86_64.tar.gz -C stage .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-ffi
+          path: dist/
+
+  publish:
+    name: Publish GitHub Release
+    needs: [xcframework, wasm, linux-ffi]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate checksums and release notes
+        run: |
+          cd dist
+          sha256sum *.zip *.tar.gz > SHA256SUMS.txt
+          xc_sum="$(cat BotMascotNative.xcframework.zip.sha256)"
+          cat <<EOF > ../release-notes.md
+          ## Prebuilt Packages
+
+          - **Apple (`BotMascotNative.xcframework.zip`)** — macOS 14+ (`arm64`, `x86_64`) and iOS 17+ (device `arm64`, simulator `arm64`/`x86_64`)
+            - SwiftPM checksum: \`${xc_sum}\`
+          - **WebAssembly (`bot-mascot-wasm-pkg.tar.gz`)** — prebuilt \`pkg/\` bundle and TypeScript definitions
+          - **Linux FFI (`bot-mascot-ffi-linux-x86_64.tar.gz`)** — \`libbot_mascot_ffi.a\` + \`bot_mascot.h\`
+          EOF
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            dist/*.zip dist/*.tar.gz dist/SHA256SUMS.txt \
+            --title "${GITHUB_REF_NAME}" \
+            --notes-file release-notes.md \
+            --generate-notes
