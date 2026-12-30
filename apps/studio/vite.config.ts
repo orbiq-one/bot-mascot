@@ -47,7 +47,6 @@ export default defineConfig({
       'open-bot-avatar/materials/glass': obaWasm,
       'open-bot-avatar/materials/matte': obaWasm,
       'open-bot-avatar/materials/metal': obaWasm,
-      'open-bot-avatar/materials/soft': obaWasm,
       'open-bot-avatar/dom': obaWasm,
       'open-bot-avatar': obaWasm,
     },

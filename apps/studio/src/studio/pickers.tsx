@@ -128,7 +128,6 @@ const MATERIALS: Choice<MaterialName>[] = [
   { value: "glass", label: "Glass", hint: "Glossy glass" },
   { value: "matte", label: "Matte", hint: "Soft clay" },
   { value: "metal", label: "Metal", hint: "Brushed metal" },
-  { value: "soft", label: "Soft", hint: "Glowing from within" },
 ];
 
 const SMOOTH_FACE = "M4 12a8 8 0 1 0 16 0a8 8 0 1 0-16 0ZM8.9 10.2a1 1 0 0 1 2 0v3.2a1 1 0 0 1-2 0ZM13.1 10.2a1 1 0 0 1 2 0v3.2a1 1 0 0 1-2 0Z";
@@ -155,17 +154,6 @@ function Face({ material }: { material: MaterialName }) {
       <svg className="face-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="1.7" />
         <path d="M7.4 14.6 14.6 7.4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" opacity="0.6" />
-        <rect x="8.9" y="10.2" width="2" height="3.8" rx="1" fill="currentColor" />
-        <rect x="13.1" y="10.2" width="2" height="3.8" rx="1" fill="currentColor" />
-      </svg>
-    );
-  }
-  if (material === "soft") {
-    // Lit at the rim, deeper toward the middle.
-    return (
-      <svg className="face-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <circle cx="12" cy="12" r="8" fill="currentColor" opacity="0.35" />
-        <circle cx="12" cy="13" r="5.6" fill="currentColor" opacity="0.35" />
         <rect x="8.9" y="10.2" width="2" height="3.8" rx="1" fill="currentColor" />
         <rect x="13.1" y="10.2" width="2" height="3.8" rx="1" fill="currentColor" />
       </svg>

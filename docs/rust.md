@@ -7,11 +7,11 @@ Add the crates you need from Git in your `Cargo.toml`:
 # Core SVG, animation, and 3D volume engine (zero GPU dependencies)
 bot-mascot-core = { git = "https://github.com/orbiq-one/bot-mascot.git" }
 
-# Optional: native CPU + GPU rasterizer (flat, fluffy, glass, matte, metal, soft)
+# Optional: native CPU + GPU rasterizer (flat, fluffy, glass, matte, metal)
 bot-mascot-render = { git = "https://github.com/orbiq-one/bot-mascot.git" }
 ```
 
-To use only the pure-CPU 3D mesh, dye ramp, SDF, and soft-body bakers without `wgpu` or `tiny-skia`, disable default features on `bot-mascot-render`:
+To use only the pure-CPU 3D mesh, dye ramp, and SDF bakers without `wgpu` or `tiny-skia`, disable default features on `bot-mascot-render`:
 
 ```toml
 [dependencies]
@@ -41,7 +41,7 @@ let opts = RenderOptions {
 // Pure-CPU standalone SVG
 let svg = render_avatar_svg(&mug, &opts).unwrap();
 
-// Rasterized RGBA pixels (Flat, Fluffy, Glass, Matte, Metal, or Soft)
+// Rasterized RGBA pixels (Flat, Fluffy, Glass, Matte, or Metal)
 let mut renderer = AvatarRenderer::new();
 let img = renderer.render(&mug, &opts, Material::Fluffy, 256).unwrap();
 let straight_rgba = img.to_straight_rgba();

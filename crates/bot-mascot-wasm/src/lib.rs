@@ -20,13 +20,11 @@ use bot_mascot_core::{
 use bot_mascot_render::fluffy::{build_mesh, dye_ramp, MeshOptions};
 use bot_mascot_render::glass::{bake_volume_3d, bake_volume_3d_with, GlassStyle, GRID_HI, GRID_LO};
 use bot_mascot_render::shape::{Capsule, MaterialShape};
-use bot_mascot_render::soft::{soft_mark, soft_sprite, SoftMaterial, SPRITE_SIZE};
 use bot_mascot_render::Material;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
-use wasm_bindgen::Clamped;
-use web_sys::{CanvasRenderingContext2d, CanvasWindingRule, HtmlCanvasElement, ImageData, Path2d};
+use web_sys::{CanvasRenderingContext2d, CanvasWindingRule, HtmlCanvasElement, Path2d};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -492,8 +490,6 @@ fn eye_mark_key(mark: &EyeMark) -> String {
 #[wasm_bindgen]
 pub struct WasmAvatarRenderer {
     paths: HashMap<String, (String, Path2d)>,
-    /// Baked `soft` bodies by color and outline.
-    sprites: HashMap<String, HtmlCanvasElement>,
 }
 
 #[wasm_bindgen]
@@ -502,45 +498,12 @@ impl WasmAvatarRenderer {
     pub fn new() -> Self {
         Self {
             paths: HashMap::new(),
-            sprites: HashMap::new(),
         }
     }
 
     #[wasm_bindgen(js_name = initGpu)]
     pub fn init_gpu(&self) -> Result<(), JsValue> {
         Ok(())
-    }
-
-    fn soft_sprite(&mut self, d: &str, color: &str) -> Result<Option<HtmlCanvasElement>, JsValue> {
-        let key = format!("{color}|{d}");
-        if let Some(hit) = self.sprites.get(&key) {
-            return Ok(Some(hit.clone()));
-        }
-        let Some(sprite) = soft_sprite(d, color, &SoftMaterial::default(), SPRITE_SIZE, 270.0) else {
-            return Ok(None);
-        };
-        let size = sprite.size as u32;
-        let canvas = web_sys::window()
-            .and_then(|w| w.document())
-            .ok_or_else(|| JsValue::from_str("no document"))?
-            .create_element("canvas")?
-            .dyn_into::<HtmlCanvasElement>()?;
-        canvas.set_width(size);
-        canvas.set_height(size);
-        let ctx = canvas
-            .get_context("2d")?
-            .ok_or_else(|| JsValue::from_str("2d canvas context unavailable"))?
-            .dyn_into::<CanvasRenderingContext2d>()?;
-        ctx.put_image_data(
-            &ImageData::new_with_u8_clamped_array_and_sh(Clamped(&sprite.data), size, size)?,
-            0.0,
-            0.0,
-        )?;
-        if self.sprites.len() >= 64 {
-            self.sprites.clear();
-        }
-        self.sprites.insert(key, canvas.clone());
-        Ok(Some(canvas))
     }
 
     fn get_or_create_path(&mut self, id: &str, d: &str) -> Result<&Path2d, JsValue> {
@@ -935,23 +898,7 @@ impl WasmAvatar {
         pixels: u32,
     ) -> Result<(), JsValue> {
         self.step_internal(now_ms, time_s, has_target, target_x, target_y, hold, pixels);
-        // The soft sprite is baked from the front, so its frame is posed that way too.
-        let soft = self.material == Material::Soft && self.options.depth != Some(0.0);
-        let frame = if soft {
-            let front = RenderOptions {
-                view: Some(ViewRotation { yaw: 0.0, pitch: 0.0 }),
-                ..self.options.clone()
-            };
-            self.prepared.live_frame(&front)
-        } else {
-            self.prepared.live_frame(&self.options)
-        };
-        let sprite = if soft {
-            renderer.soft_sprite(&self.def.body.path, &frame.color)?
-        } else {
-            None
-        };
-        let mut sprite_drawn = false;
+        let frame = self.prepared.live_frame(&self.options);
         if canvas.width() != pixels || canvas.height() != pixels {
             canvas.set_width(pixels);
             canvas.set_height(pixels);
@@ -973,13 +920,8 @@ impl WasmAvatar {
 
         for shape in &frame.shapes {
             match shape {
-                FrameShape::Slice { key, path, matrix } => {
-                    // The sprite takes the place of the whole slice stack.
-                    let sprite = sprite.as_ref().filter(|_| !key.starts_with("mark-"));
-                    if sprite.is_some() && sprite_drawn {
-                        continue;
-                    }
-                    let m = mat_mul(frame.root, if sprite.is_some() { frame.body_matrix } else { *matrix });
+                FrameShape::Slice { path, matrix, .. } => {
+                    let m = mat_mul(frame.root, *matrix);
                     ctx.set_transform(
                         scale * m[0],
                         scale * m[1],
@@ -988,20 +930,7 @@ impl WasmAvatar {
                         scale * m[4],
                         scale * m[5],
                     )?;
-                    if let Some(sprite) = sprite {
-                        ctx.draw_image_with_html_canvas_element_and_dw_and_dh(sprite, 0.0, 0.0, 100.0, 100.0)?;
-                        sprite_drawn = true;
-                    } else if let Some(fp) = paths.get(path.as_str()) {
-                        // Under soft, the only slices left are the state marks.
-                        let mark = if soft { soft_mark(&fp.d, fp.box_, fp.round) } else { None };
-                        if let Some((d, area)) = mark
-                            && let Some(sprite) = renderer.soft_sprite(&d, &frame.color)?
-                        {
-                            ctx.draw_image_with_html_canvas_element_and_dw_and_dh(
-                                &sprite, area.x, area.y, area.w, area.h,
-                            )?;
-                            continue;
-                        }
+                    if let Some(fp) = paths.get(path.as_str()) {
                         let rule = if fp.even_odd {
                             CanvasWindingRule::Evenodd
                         } else {

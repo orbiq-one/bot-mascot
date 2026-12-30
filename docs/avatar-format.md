@@ -43,5 +43,4 @@ The body and eyes are a complete avatar without the rest. `detail: "simple"` dra
 ## Current limits
 
 - The CSS scene (`renderAvatarScene`) shows the simple form.
-- `soft` is always drawn from the front, so its features do not turn.
 - Version 1 readers, including Open Bot Avatar itself, reject version 2 files.

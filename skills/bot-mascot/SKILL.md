@@ -41,7 +41,7 @@ Studio URL: `https://orbiq-one.github.io/bot-mascot/`
 Query parameters:
 - `avatar=<id>` — built-in starter or gallery id (`mug`, `controller`, `barbell`, `sprout`, etc.).
 - `def=<base64url>` — UTF-8 JSON encoded as unpadded base64url (raw URL-encoded JSON also works), version 1 or 2; validated on load and added to the user's saved avatars. From a file: `bun -e 'console.log(Buffer.from(JSON.stringify(await Bun.file("avatar.json").json())).toString("base64url"))'`.
-- `material=<name>` — `flat`, `fluffy` (default), `glass`, `matte`, `metal`, `soft`.
+- `material=<name>` — `flat`, `fluffy` (default), `glass`, `matte`, `metal`.
 - `color=<value>` — 3/6-digit hex (with or without `#`) or swatch name (`white`, `brown`, `red`, `orange`, `amber`, `green`, `teal`, `blue`, `purple`, `pink`, `gray`). Omit it to keep a version 2 avatar's own body color.
 - `state=<name>` — `idle` (default), `thinking`, `working`, `waiting`, `blocked`, `done`.
 - `mood=<name>` — `neutral` (default), `happy`.
@@ -67,13 +67,13 @@ Mount a live avatar:
 
 ```ts
 import initWasm, * as wasm from '@orbiq-one/bot-mascot';
-import { mountAvatar, fluffy, glass, matte, metal, soft } from '@orbiq-one/bot-mascot/mount';
+import { mountAvatar, fluffy, glass, matte, metal } from '@orbiq-one/bot-mascot/mount';
 
 await initWasm();
 const examples = JSON.parse(wasm.examplesJson());
 const avatar = mountAvatar(wasm, hostElement, {
   definition: examples[0], // or your own JSON, version 1 or 2
-  material: metal, // 'flat' | fluffy | glass | matte | metal | soft
+  material: metal, // 'flat' | fluffy | glass | matte | metal
   color: '#1f7cf2', // omit it to keep a version 2 avatar's own color
   state: 'working',
   mood: 'happy',
@@ -94,8 +94,8 @@ bot-mascot-core = { git = "https://github.com/orbiq-one/bot-mascot.git" }
 bot-mascot-render = { git = "https://github.com/orbiq-one/bot-mascot.git" }
 ```
 
-- Use `default-features = false` on `bot-mascot-render` for pure-CPU mesh/dye/SDF/soft builders without `wgpu` or `tiny-skia`.
-- Native `Material` variants: `Flat`, `Fluffy`, `Glass`, `Matte`, `Metal`, `Soft` (enumerate with `Material::ALL` / `Material::names()`).
+- Use `default-features = false` on `bot-mascot-render` for pure-CPU mesh/dye/SDF builders without `wgpu` or `tiny-skia`.
+- Native `Material` variants: `Flat`, `Fluffy`, `Glass`, `Matte`, `Metal` (enumerate with `Material::ALL` / `Material::names()`).
 - Reuse `PreparedAvatar` across animation frames; call `AvatarRenderer::from_wgpu(device, queue)` to share an existing `wgpu` device.
 
 ## 5. Integrate in Swift or Go

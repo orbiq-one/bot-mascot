@@ -13,7 +13,7 @@ import (
 )
 
 func TestMaterials(t *testing.T) {
-	for _, m := range []mascot.Material{mascot.Flat, mascot.Soft, mascot.Fluffy, mascot.Glass, mascot.Matte, mascot.Metal} {
+	for _, m := range []mascot.Material{mascot.Flat, mascot.Fluffy, mascot.Glass, mascot.Matte, mascot.Metal} {
 		t.Run(string(m), func(t *testing.T) {
 			a, err := mascot.New(mascot.Options{Material: m, Size: 128, Color: "#ff6a1a"})
 			if err != nil {
@@ -56,7 +56,7 @@ func TestDefinition(t *testing.T) {
 		}
 		return img.Pix
 	}
-	for _, m := range []mascot.Material{mascot.Flat, mascot.Soft, mascot.Fluffy, mascot.Glass, mascot.Matte, mascot.Metal} {
+	for _, m := range []mascot.Material{mascot.Flat, mascot.Fluffy, mascot.Glass, mascot.Matte, mascot.Metal} {
 		t.Run(string(m), func(t *testing.T) {
 			full := render(mascot.Options{Definition: bear, Material: m, Size: 128})
 			simple := render(mascot.Options{Definition: bear, Material: m, Size: 128, Detail: mascot.Simple})

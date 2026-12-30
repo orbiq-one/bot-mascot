@@ -2,7 +2,7 @@
 
 > Clean-room Rust and WebAssembly port of [Open Bot Avatar (oba)](https://github.com/DominikScholz/open-bot-avatar) by Dominik Scholz.
 
-`bot-mascot` turns a single 2D SVG silhouette into an animated, stateful bot mascot with flat vector, fluffy fur, glass, matte, metal, and soft materials. It runs natively (Metal, Vulkan, DirectX 12) and in the browser (WebAssembly + Canvas2D / WebGL2).
+`bot-mascot` turns a single 2D SVG silhouette into an animated, stateful bot mascot with flat vector, fluffy fur, glass, matte, and metal materials. It runs natively (Metal, Vulkan, DirectX 12) and in the browser (WebAssembly + Canvas2D / WebGL2).
 
 Try the interactive studio at [orbiq-one.github.io/bot-mascot](https://orbiq-one.github.io/bot-mascot/).
 
@@ -29,7 +29,7 @@ bun run dev:studio
 | Path | Description |
 | --- | --- |
 | [`crates/bot-mascot-core`](crates/bot-mascot-core) | Pure-Rust geometry, SDF, 3D volume inference, animation, mood, gaze, and SVG engine (no GPU or DOM dependencies). |
-| [`crates/bot-mascot-render`](crates/bot-mascot-render) | Cross-platform CPU + `wgpu` renderer (`flat`, `fluffy`, `glass`, `matte`, `metal`, `soft`). |
+| [`crates/bot-mascot-render`](crates/bot-mascot-render) | Cross-platform CPU + `wgpu` renderer (`flat`, `fluffy`, `glass`, `matte`, `metal`). |
 | [`crates/bot-mascot-ffi`](crates/bot-mascot-ffi) | C ABI bindings used by the Swift and Go packages. |
 | [`crates/bot-mascot-wasm`](crates/bot-mascot-wasm) | Thin WASM bindings, TypeScript [`mountAvatar`](crates/bot-mascot-wasm/web/mount.ts) wrapper, and prebuilt artifacts in `pkg/`. |
 | [`swift`](swift) | Native SwiftUI view, SwiftPM demo, and Apple XCFramework build script. |

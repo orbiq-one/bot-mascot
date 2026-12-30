@@ -23,7 +23,6 @@ const (
 	Glass  Material = "glass"
 	Matte  Material = "matte"
 	Metal  Material = "metal"
-	Soft   Material = "soft"
 )
 
 type State string

@@ -1,6 +1,6 @@
 /**
  * Drop-in `mountAvatar` TypeScript wrapper backed by `bot-mascot-wasm`.
- * Uses Canvas2D for `flat` and `soft`, and a shared WebGL2 shader driver for the other materials.
+ * Uses Canvas2D for `flat`, and a shared WebGL2 shader driver for the other materials.
  */
 import {
   SharedWebGLRenderer,
@@ -39,15 +39,13 @@ export interface AvatarDefinition {
 export type AvatarDetail = 'full' | 'simple';
 
 export interface MaterialToken {
-  readonly id: 'fluffy' | 'glass' | 'matte' | 'metal' | 'soft';
+  readonly id: 'fluffy' | 'glass' | 'matte' | 'metal';
 }
 
 export const fluffy: MaterialToken = Object.freeze({ id: 'fluffy' });
 export const glass: MaterialToken = Object.freeze({ id: 'glass' });
 export const matte: MaterialToken = Object.freeze({ id: 'matte' });
 export const metal: MaterialToken = Object.freeze({ id: 'metal' });
-/** Shaded from within, always seen from the front. */
-export const soft: MaterialToken = Object.freeze({ id: 'soft' });
 export type AvatarMaterial = 'flat' | MaterialToken;
 
 export interface AvatarOptions {
@@ -318,7 +316,7 @@ export function mountAvatar(
       ty = g[1];
     }
 
-    if (mat === 'flat' || mat === 'soft' || opts.depth === 0) {
+    if (mat === 'flat' || opts.depth === 0) {
       if (canvas.parentElement !== element) element.replaceChildren(canvas);
       handle.stepAndPaintFlat(
         sharedRenderer,

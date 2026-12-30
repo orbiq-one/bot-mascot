@@ -2,7 +2,7 @@ import Foundation
 
 /// The surface of a bot mascot.
 public enum BotMaterial: String, CaseIterable, Encodable, Sendable {
-    case flat, fluffy, glass, matte, metal, soft
+    case flat, fluffy, glass, matte, metal
 }
 
 /// The activity the mascot should express.

@@ -11,7 +11,6 @@ pub mod glass;
 #[cfg(feature = "gpu")]
 pub mod paint;
 pub mod shape;
-pub mod soft;
 #[cfg(feature = "skia")]
 pub mod socket;
 #[cfg(feature = "gpu")]
@@ -28,19 +27,17 @@ pub enum Material {
     Glass,
     Matte,
     Metal,
-    Soft,
 }
 
 impl Material {
     /// Every built-in material, in display order. Use this (or [`Material::names`]) instead of
     /// copying the list into validators and pickers.
-    pub const ALL: [Material; 6] = [
+    pub const ALL: [Material; 5] = [
         Material::Flat,
         Material::Fluffy,
         Material::Glass,
         Material::Matte,
         Material::Metal,
-        Material::Soft,
     ];
 
     /// Serializable names of every built-in material, in the order of [`Material::ALL`].
@@ -55,7 +52,6 @@ impl Material {
             "glass" => Some(Material::Glass),
             "matte" => Some(Material::Matte),
             "metal" => Some(Material::Metal),
-            "soft" => Some(Material::Soft),
             _ => None,
         }
     }
@@ -67,7 +63,6 @@ impl Material {
             Material::Glass => "glass",
             Material::Matte => "matte",
             Material::Metal => "metal",
-            Material::Soft => "soft",
         }
     }
 }

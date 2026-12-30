@@ -46,7 +46,7 @@ avatar.update({ state: 'done', mood: 'happy' });
 avatar.destroy();
 ```
 
-`definition` takes any [avatar definition](avatar-format.md), version 1 or 2. `material` is `'flat'` or one of the exported tokens `fluffy`, `glass`, `matte`, `metal` and `soft`. `detail: 'simple'` draws the body and eyes alone.
+`definition` takes any [avatar definition](avatar-format.md), version 1 or 2. `material` is `'flat'` or one of the exported tokens `fluffy`, `glass`, `matte` and `metal`. `detail: 'simple'` draws the body and eyes alone.
 
 ## Draw the silhouette yourself
 

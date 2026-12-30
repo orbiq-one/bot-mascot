@@ -1,6 +1,6 @@
 # Bot Mascot Studio
 
-> Clean-room Rust and WebAssembly avatar engine and interactive studio (port of Open Bot Avatar). Turns a single 2D SVG silhouette into an animated, stateful bot mascot with flat, fluffy, glass, matte, brushed-metal, and soft materials.
+> Clean-room Rust and WebAssembly avatar engine and interactive studio (port of Open Bot Avatar). Turns a single 2D SVG silhouette into an animated, stateful bot mascot with flat, fluffy, glass, matte, and brushed-metal materials.
 
 Live studio: https://orbiq-one.github.io/bot-mascot/
 Source repository: https://github.com/orbiq-one/bot-mascot
@@ -21,7 +21,7 @@ You can link directly to any built-in or custom avatar in the studio using query
 
 - `?avatar=<id>` — open a starter or gallery avatar by id (e.g. `mug`, `controller`, `barbell`, `sprout`).
 - `&def=<base64url-or-json>` — load and validate a custom avatar definition JSON directly (base64url without padding, or URL-encoded JSON).
-- `&material=<name>` — `flat`, `fluffy` (default), `glass`, `matte`, `metal`, or `soft`.
+- `&material=<name>` — `flat`, `fluffy` (default), `glass`, `matte`, or `metal`.
 - `&color=<hex-or-swatch>` — 3/6-digit hex (with or without `#`) or swatch name (`white`, `brown`, `red`, `orange`, `amber`, `green`, `teal`, `blue`, `purple`, `pink`, `gray`).
 - `&state=<name>` — `idle` (default), `thinking`, `working`, `waiting`, `blocked`, or `done`.
 - `&mood=<name>` — `neutral` (default) or `happy`.
@@ -41,13 +41,13 @@ bun add github:orbiq-one/bot-mascot
 
 ```ts
 import initWasm, * as wasm from '@orbiq-one/bot-mascot';
-import { mountAvatar, fluffy, glass, matte, metal, soft } from '@orbiq-one/bot-mascot/mount';
+import { mountAvatar, fluffy, glass, matte, metal } from '@orbiq-one/bot-mascot/mount';
 
 await initWasm();
 const examples = JSON.parse(wasm.examplesJson());
 const avatar = mountAvatar(wasm, hostElement, {
   definition: examples[0],
-  material: metal, // 'flat' | fluffy | glass | matte | metal | soft
+  material: metal, // 'flat' | fluffy | glass | matte | metal
   color: '#1f7cf2',
   state: 'working',
   mood: 'happy',
@@ -65,7 +65,7 @@ bot-mascot-core = { git = "https://github.com/orbiq-one/bot-mascot.git" }
 bot-mascot-render = { git = "https://github.com/orbiq-one/bot-mascot.git" }
 ```
 
-Native `Material` variants: `Flat`, `Fluffy`, `Glass`, `Matte`, `Metal`, `Soft` (`Material::ALL`, `Material::names()`).
+Native `Material` variants: `Flat`, `Fluffy`, `Glass`, `Matte`, `Metal` (`Material::ALL`, `Material::names()`).
 
 ## Agent skill
 
