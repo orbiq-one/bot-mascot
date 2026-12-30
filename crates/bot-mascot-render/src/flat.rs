@@ -8,7 +8,7 @@ use bot_mascot_core::{AvatarFrame, Box2D, EyeMark, FrameShape, Matrix, DEFAULT_C
 use std::collections::HashMap;
 use tiny_skia::{
     Color, FillRule, GradientStop, LineCap, LinearGradient, Paint, Path, PathBuilder, Pixmap,
-    Point as SkPoint, SpreadMode, Stroke, Transform,
+    PixmapMut, Point as SkPoint, SpreadMode, Stroke, Transform,
 };
 
 pub fn rgb_to_sk_color(rgb: Rgb) -> Color {
@@ -215,6 +215,15 @@ fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
 }
 
 pub fn paint_eye_on_pixmap(pixmap: &mut Pixmap, mark: &EyeMark, ink: Color, transform: Transform) {
+    paint_eye_on_pixmap_mut(&mut pixmap.as_mut(), mark, ink, transform);
+}
+
+pub(crate) fn paint_eye_on_pixmap_mut(
+    pixmap: &mut PixmapMut<'_>,
+    mark: &EyeMark,
+    ink: Color,
+    transform: Transform,
+) {
     let mut paint = Paint {
         anti_alias: true,
         ..Default::default()
@@ -260,6 +269,16 @@ pub fn matrix_to_skia(m: Matrix, scale: f64, offset_x: f64, offset_y: f64) -> Tr
 /// Paint a ribbon shape onto a pixmap with its exact linear gradient.
 pub fn paint_ribbon_on_pixmap(
     pixmap: &mut Pixmap,
+    d: &str,
+    points: &[[f64; 2]],
+    gradient: &bot_mascot_core::RibbonGradient,
+    transform: Transform,
+) {
+    paint_ribbon_on_pixmap_mut(&mut pixmap.as_mut(), d, points, gradient, transform);
+}
+
+pub(crate) fn paint_ribbon_on_pixmap_mut(
+    pixmap: &mut PixmapMut<'_>,
     d: &str,
     points: &[[f64; 2]],
     gradient: &bot_mascot_core::RibbonGradient,
@@ -314,6 +333,15 @@ pub fn paint_ribbon_on_pixmap(
 
 /// Fill a feature or the mouth.
 pub fn paint_loops_on_pixmap(pixmap: &mut Pixmap, loops: &[Vec<[f64; 2]>], fill: &str, tf: Transform) {
+    paint_loops_on_pixmap_mut(&mut pixmap.as_mut(), loops, fill, tf);
+}
+
+pub(crate) fn paint_loops_on_pixmap_mut(
+    pixmap: &mut PixmapMut<'_>,
+    loops: &[Vec<[f64; 2]>],
+    fill: &str,
+    tf: Transform,
+) {
     let mut pb = PathBuilder::new();
     for pts in loops {
         for (i, p) in pts.iter().enumerate() {

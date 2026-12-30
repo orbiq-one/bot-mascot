@@ -157,6 +157,7 @@ pub struct FluffyRenderer {
     bind_group: wgpu::BindGroup,
     uniform_buf: wgpu::Buffer,
     uniform_stride: u32,
+    uniform_bytes: Vec<u8>,
     eye_tex: wgpu::Texture,
     dye_tex: wgpu::Texture,
     paint: PaintTexture,
@@ -576,6 +577,7 @@ impl FluffyRenderer {
             bind_group,
             uniform_buf,
             uniform_stride,
+            uniform_bytes: vec![0u8; uniform_stride as usize * UNIFORM_SLOTS],
             eye_tex,
             dye_tex,
             paint,
@@ -873,25 +875,24 @@ impl FluffyRenderer {
 
         // Write all uniform slots (body + shells + strands) in one staging upload
         let stride = self.uniform_stride as usize;
-        let mut uniform_bytes = vec![0u8; stride * UNIFORM_SLOTS];
         let sz = std::mem::size_of::<FluffyUniforms>();
-        uniform_bytes[0..sz].copy_from_slice(bytemuck::bytes_of(&base_uniforms));
+        self.uniform_bytes[0..sz].copy_from_slice(bytemuck::bytes_of(&base_uniforms));
         let pile = finish == FluffyFinish::Fluffy;
         for layer in 1..=detail.drawn_shells {
             let mut u_shell = base_uniforms;
             u_shell.extent_shell[3] = layer as f32 / detail.shells as f32;
             u_shell.pass_info[0] = 1;
             let off = layer * stride;
-            uniform_bytes[off..(off + sz)].copy_from_slice(bytemuck::bytes_of(&u_shell));
+            self.uniform_bytes[off..(off + sz)].copy_from_slice(bytemuck::bytes_of(&u_shell));
         }
         let strand_slot = detail.drawn_shells + 1;
         {
             let mut u_strand = base_uniforms;
             u_strand.pass_info[0] = 2;
             let off = strand_slot * stride;
-            uniform_bytes[off..(off + sz)].copy_from_slice(bytemuck::bytes_of(&u_strand));
+            self.uniform_bytes[off..(off + sz)].copy_from_slice(bytemuck::bytes_of(&u_strand));
         }
-        queue.write_buffer(&self.uniform_buf, 0, &uniform_bytes);
+        queue.write_buffer(&self.uniform_buf, 0, &self.uniform_bytes);
 
         self.ensure_target(device, pixels);
         let tgt = self.target.as_ref().unwrap();

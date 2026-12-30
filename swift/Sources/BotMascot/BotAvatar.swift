@@ -1,5 +1,13 @@
 internal import BotMascotNative
+import IOSurface
+import QuartzCore
 import SwiftUI
+
+#if os(macOS)
+import AppKit
+#elseif os(iOS)
+import UIKit
+#endif
 
 /// An animated, decorative mascot rendered by the native bot-mascot engine.
 /// Give the view a frame in points. The raster resolution follows the display
@@ -17,8 +25,8 @@ public struct BotAvatar: View {
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @Environment(\.displayScale) private var displayScale
     @Environment(\.scenePhase) private var scenePhase
-    @State private var renderer: AvatarRenderer?
-    @State private var image: CGImage?
+    @State private var controller = AvatarDisplayController()
+    @State private var isWindowVisible = true
     @State private var failed = false
 
     /// Creates an avatar from a built-in `shape` ID or a v1 custom definition
@@ -86,15 +94,22 @@ public struct BotAvatar: View {
                 state: state,
                 mood: mood,
                 reducedMotion: reducedMotion,
-                active: scenePhase == .active && size > 0
+                active: scenePhase == .active && isWindowVisible && size > 0
             )
 
             ZStack {
-                if let image {
-                    Image(decorative: image, scale: displayScale)
-                        .resizable()
-                        .scaledToFit()
-                } else if failed {
+                AvatarSurfaceView(
+                    controller: controller,
+                    displayScale: displayScale,
+                    onVisibilityChange: { visible in
+                        if isWindowVisible != visible {
+                            isWindowVisible = visible
+                        }
+                    }
+                )
+                .opacity(failed ? 0 : 1)
+
+                if failed {
                     Image(systemName: "exclamationmark.triangle")
                         .foregroundStyle(.secondary)
                         .accessibilityLabel("Avatar unavailable")
@@ -116,29 +131,42 @@ public struct BotAvatar: View {
 
     private func draw(_ request: Request) async {
         guard request.active, !Task.isCancelled else { return }
-        let session = renderer ?? AvatarRenderer()
-        renderer = session
+        let session = controller.renderer
         failed = false
         let clock = ContinuousClock()
+        let interval = Self.frameInterval(state: request.state, mood: request.mood)
 
         do {
             repeat {
-                let nextFrame = clock.now + .milliseconds(33)
-                let frame = try await session.render(
+                let nextFrame = clock.now + interval
+                let frame = try await session.renderSurface(
                     request.options, state: request.state, mood: request.mood,
                     reducedMotion: request.reducedMotion
                 )
                 try Task.checkCancellation()
-                image = frame
-                // Reduce Motion renders a still pose; a prop change requests a new one.
-                if request.reducedMotion { return }
-                try await clock.sleep(until: nextFrame)
+                controller.present(frame.surface)
+                // Reduce Motion and `.blocked` are still poses; a prop change requests a new one.
+                if request.reducedMotion || request.state == .blocked { return }
+                try await clock.sleep(until: nextFrame, tolerance: .milliseconds(10))
             } while !Task.isCancelled
         } catch {
             guard !Task.isCancelled else { return }
-            image = nil
+            controller.clear()
             failed = true
             onError?(error)
+        }
+    }
+
+    private static func frameInterval(state: BotState, mood: BotMood) -> Duration {
+        switch state {
+        case .idle where mood == .neutral, .thinking, .waiting:
+            // Slow breathing/sway states stay smooth at 15 FPS with half the CPU.
+            return .milliseconds(66)
+        case .idle, .working, .done:
+            // Active bounces, darting, and celebration spins run at 24 FPS.
+            return .milliseconds(42)
+        case .blocked:
+            return .milliseconds(66)
         }
     }
 
@@ -150,3 +178,132 @@ public struct BotAvatar: View {
         let active: Bool
     }
 }
+
+/// Holds the off-main-thread renderer and updates the backing `CALayer` directly
+/// so each animation frame never triggers a SwiftUI view diff or layout pass.
+@MainActor
+private final class AvatarDisplayController {
+    let renderer = AvatarRenderer()
+    weak var layer: CALayer? {
+        didSet {
+            if let layer, let pendingSurface {
+                apply(pendingSurface, to: layer)
+            }
+        }
+    }
+    private var pendingSurface: IOSurface?
+
+    func present(_ surface: IOSurface) {
+        pendingSurface = surface
+        if let layer {
+            apply(surface, to: layer)
+        }
+    }
+
+    func clear() {
+        pendingSurface = nil
+        if let layer {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.contents = nil
+            CATransaction.commit()
+        }
+    }
+
+    private func apply(_ surface: IOSurface, to layer: CALayer) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.contents = surface
+        CATransaction.commit()
+    }
+}
+
+#if os(macOS)
+private struct AvatarSurfaceView: NSViewRepresentable {
+    let controller: AvatarDisplayController
+    let displayScale: CGFloat
+    let onVisibilityChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> AvatarHostView {
+        let view = AvatarHostView()
+        view.onVisibilityChange = onVisibilityChange
+        view.updateDisplayScale(displayScale)
+        controller.layer = view.layer
+        return view
+    }
+
+    func updateNSView(_ nsView: AvatarHostView, context: Context) {
+        nsView.onVisibilityChange = onVisibilityChange
+        nsView.updateDisplayScale(displayScale)
+        controller.layer = nsView.layer
+    }
+}
+
+private final class AvatarHostView: NSView {
+    var onVisibilityChange: ((Bool) -> Void)?
+    private weak var observedWindow: NSWindow?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.contentsGravity = .resizeAspect
+        layer?.isOpaque = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func updateDisplayScale(_ scale: CGFloat) {
+        layer?.contentsScale = scale
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let previous = observedWindow {
+            NotificationCenter.default.removeObserver(
+                self, name: NSWindow.didChangeOcclusionStateNotification, object: previous
+            )
+            observedWindow = nil
+        }
+        guard let window else {
+            onVisibilityChange?(false)
+            return
+        }
+        observedWindow = window
+        onVisibilityChange?(window.occlusionState.contains(.visible))
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(windowOcclusionChanged),
+            name: NSWindow.didChangeOcclusionStateNotification,
+            object: window
+        )
+    }
+
+    @objc private func windowOcclusionChanged(_ notification: Notification) {
+        guard let window else { return }
+        onVisibilityChange?(window.occlusionState.contains(.visible))
+    }
+}
+#elseif os(iOS)
+private struct AvatarSurfaceView: UIViewRepresentable {
+    let controller: AvatarDisplayController
+    let displayScale: CGFloat
+    let onVisibilityChange: (Bool) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.layer.contentsGravity = .resizeAspect
+        view.layer.contentsScale = displayScale
+        view.layer.isOpaque = false
+        controller.layer = view.layer
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        uiView.layer.contentsScale = displayScale
+        controller.layer = uiView.layer
+    }
+}
+#endif

@@ -1,9 +1,8 @@
 //! Versioned native ABI for Go and Swift; see `include/bot_mascot.h`.
 use bot_mascot_core::path::parse_path;
 use bot_mascot_core::{
-    AvatarDefinition, AvatarDetail, AvatarMood, AvatarState, GazeTarget, RenderOptions, Silhouette,
-    StateInput,
-    get_example, validate_avatar_value,
+    AvatarDefinition, AvatarDetail, AvatarMood, AvatarState, GazeTarget, PreparedAvatar,
+    RenderOptions, Silhouette, StateInput, get_example, validate_avatar_value,
 };
 use bot_mascot_render::{AvatarRenderer, Material};
 use serde::Deserialize;
@@ -12,7 +11,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 struct Avatar {
     renderer: AvatarRenderer,
-    shape: AvatarDefinition,
+    prepared: PreparedAvatar,
     material: Material,
     color: Option<String>,
     size: u32,
@@ -196,9 +195,10 @@ unsafe extern "C" fn mascot_v1_new(json: *const u8, len: usize, error: &mut [u8;
                 .map_err(|e| format!("invalid definition: {}", e.join("; ")))?,
             None => shape_definition(&opts.shape)?,
         };
+        let prepared = PreparedAvatar::new(&shape, None)?;
         let avatar = Avatar {
             renderer: AvatarRenderer::new(),
-            shape,
+            prepared,
             material: Material::parse(&opts.material)
                 .ok_or_else(|| format!("unknown material: {}", opts.material))?,
             color: opts.color,
@@ -236,7 +236,7 @@ unsafe extern "C" fn mascot_v1_render(
         };
         let out = unsafe { std::slice::from_raw_parts_mut(out, capacity) };
         a.renderer
-            .render_into(&a.shape, &opts, a.material, a.size, out)?;
+            .render_prepared_into(&a.prepared, &opts, a.material, a.size, out)?;
         Ok(1)
     })
 }

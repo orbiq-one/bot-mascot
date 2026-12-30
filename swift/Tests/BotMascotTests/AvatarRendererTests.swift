@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import IOSurface
 import Testing
 @testable import BotMascot
 
@@ -14,6 +15,28 @@ import Testing
     let pixels = try framePixels(image)
     #expect(pixels[3] == 0)  // Transparent corner, not an opaque backdrop.
     #expect(stride(from: 3, to: pixels.count, by: 4).contains { pixels[$0] == 255 })
+}
+
+@Test func rendersPooledBgraSurfaceForDisplay() async throws {
+    let renderer = AvatarRenderer()
+    let options = AvatarOptions(source: .shape("mug"), material: .flat, color: "#ff6a1a", size: 96)
+    let rendered = try await renderer.renderSurface(options, state: .idle, mood: .neutral, reducedMotion: true)
+    let surface = rendered.surface
+
+    #expect(IOSurfaceGetWidth(surface) == 96)
+    #expect(IOSurfaceGetHeight(surface) == 96)
+    #expect(IOSurfaceGetPixelFormat(surface) == 0x42475241)  // 'BGRA'
+
+    IOSurfaceLock(surface, .readOnly, nil)
+    defer { IOSurfaceUnlock(surface, .readOnly, nil) }
+    let base = IOSurfaceGetBaseAddress(surface).assumingMemoryBound(to: UInt8.self)
+    let rowBytes = IOSurfaceGetBytesPerRow(surface)
+    #expect(base[3] == 0)  // Transparent corner.
+    let centerOffset = 48 * rowBytes + 48 * 4
+    #expect(base[centerOffset + 3] == 255)  // Opaque body center.
+    // Orange #ff6a1a in BGRA: R (byte 2) > G (byte 1) > B (byte 0).
+    #expect(base[centerOffset + 2] > base[centerOffset + 1])
+    #expect(base[centerOffset + 1] > base[centerOffset])
 }
 
 @Test func rendersUpdatedMoodWithoutInvalidatingAnEarlierImage() async throws {

@@ -1,4 +1,7 @@
-use crate::flat::{hex_to_sk_color, matrix_to_skia, paint_eye_on_pixmap, paint_loops_on_pixmap, paint_ribbon_on_pixmap, svg_path_to_skia};
+use crate::flat::{
+    hex_to_sk_color, matrix_to_skia, paint_eye_on_pixmap_mut, paint_loops_on_pixmap_mut,
+    paint_ribbon_on_pixmap_mut, svg_path_to_skia,
+};
 use crate::fluffy::{FluffyFinish, FluffyRenderer, RenderedMaterial};
 use crate::glass::{GlassRenderer, GlassStyle};
 use crate::shape::{Capsule, MaterialShape};
@@ -14,12 +17,31 @@ use crate::soft::{soft_mark, soft_sprite, SoftMaterial, SPRITE_SIZE};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tiny_skia::{
-    FillRule, Paint, Path, Pixmap, Transform,
+    FillRule, Paint, Path, Pixmap, PixmapMut, Transform,
 };
 
 struct CachedSoftSprite {
     size: u32,
     premultiplied: Vec<u8>,
+    bounds: [u32; 4],
+}
+
+#[derive(PartialEq, Eq)]
+struct FlatBodyKey {
+    path_id: String,
+    color: String,
+    ink: String,
+    pixels: u32,
+    view: [i32; 4],
+    body_scale: i32,
+    details: Option<[i32; 2]>,
+    paint_count: usize,
+}
+
+struct CachedFlatBody {
+    key: FlatBodyKey,
+    pixmap: Pixmap,
+    bounds: [u32; 4],
 }
 
 struct GpuState {
@@ -47,6 +69,7 @@ pub struct AvatarRenderer {
     straight_scratch: Vec<u8>,
     soft_cache: HashMap<String, Arc<CachedSoftSprite>>,
     mark_cache: HashMap<String, Option<Arc<MarkVolume>>>,
+    flat_body_cache: Option<CachedFlatBody>,
 }
 
 type MarkVolume = (Volume, f64, f64, f64, String);
@@ -62,6 +85,7 @@ impl AvatarRenderer {
             straight_scratch: Vec::new(),
             soft_cache: HashMap::new(),
             mark_cache: HashMap::new(),
+            flat_body_cache: None,
         }
     }
 
@@ -80,6 +104,7 @@ impl AvatarRenderer {
             straight_scratch: Vec::new(),
             soft_cache: HashMap::new(),
             mark_cache: HashMap::new(),
+            flat_body_cache: None,
         }
     }
 
@@ -95,9 +120,13 @@ impl AvatarRenderer {
             return Some(hit.clone());
         }
         let sprite = soft_sprite(d, color, &SoftMaterial::default(), SPRITE_SIZE, 270.0)?;
+        let premultiplied = sprite.premultiplied();
+        let size = sprite.size as u32;
+        let bounds = crate::blit::alpha_bounds(&premultiplied, size);
         let cached = Arc::new(CachedSoftSprite {
-            size: sprite.size as u32,
-            premultiplied: sprite.premultiplied(),
+            size,
+            premultiplied,
+            bounds,
         });
         if self.soft_cache.len() >= 96 {
             self.soft_cache.clear();
@@ -601,6 +630,71 @@ impl AvatarRenderer {
         result
     }
 
+    /// Render a pre-prepared avatar directly into `out` (`pixels * pixels * 4` bytes, premultiplied RGBA8).
+    /// Uses `live_frame` with the target pixel size for slice culling and writes directly into `out`
+    /// without an intermediate pixmap copy.
+    pub fn render_prepared_into(
+        &mut self,
+        prepared: &PreparedAvatar,
+        options: &RenderOptions,
+        material: Material,
+        pixels: u32,
+        out: &mut [u8],
+    ) -> Result<(), String> {
+        let expected = (pixels as usize)
+            .checked_mul(pixels as usize)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or_else(|| "pixel buffer size overflow".to_string())?;
+        if out.len() != expected {
+            return Err("incorrect pixel buffer size".into());
+        }
+        out.fill(0);
+        let mut live_opts = options.clone();
+        if live_opts.size.is_none() {
+            live_opts.size = Some(pixels as f64);
+        }
+        let scale = pixels as f64 / 100.0;
+        if material == Material::Soft && live_opts.depth != Some(0.0) {
+            live_opts.view = Some(bot_mascot_core::ViewRotation { yaw: 0.0, pitch: 0.0 });
+            let frame = prepared.live_frame(&live_opts);
+            let soft = self.cached_soft_sprite(&prepared.definition().body.path, &frame.color);
+            let mat = if soft.is_some() { Material::Soft } else { Material::Flat };
+            let mut pm = PixmapMut::from_bytes(out, pixels, pixels)
+                .ok_or_else(|| "invalid pixmap size".to_string())?;
+            self.composite_frame_into(&mut pm, &frame, mat, None, soft.as_deref(), scale, 0.0, 0.0);
+            return Ok(());
+        }
+        let frame = prepared.live_frame(&live_opts);
+        if material == Material::Flat || live_opts.depth == Some(0.0) {
+            let mut pm = PixmapMut::from_bytes(out, pixels, pixels)
+                .ok_or_else(|| "invalid pixmap size".to_string())?;
+            self.composite_frame_into(&mut pm, &frame, Material::Flat, None, None, scale, 0.0, 0.0);
+            return Ok(());
+        }
+
+        let (volume, surface_id) = prepared.surface(live_opts.detail);
+        let paint = prepared.paint(&frame);
+        let coat = if frame.surface.scale > 0.001 {
+            self.render_material_shape(
+                material,
+                surface_id,
+                &MaterialShape::Volume(volume),
+                frame.surface.view,
+                &frame.color,
+                &frame.ink,
+                &frame.surface.eyes,
+                paint.as_ref(),
+                scale,
+            )
+        } else {
+            None
+        };
+        let mut pm = PixmapMut::from_bytes(out, pixels, pixels)
+            .ok_or_else(|| "invalid pixmap size".to_string())?;
+        self.composite_frame_into(&mut pm, &frame, material, coat.as_ref(), None, scale, 0.0, 0.0);
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn render_pixmap(
         &mut self,
@@ -656,35 +750,193 @@ impl AvatarRenderer {
         off_x: f64,
         off_y: f64,
     ) -> Pixmap {
-        self.ensure_cached_paths(frame);
         let mut pixmap = self.take_clean_pixmap(pixels);
+        self.composite_frame_into(
+            &mut pixmap.as_mut(),
+            frame,
+            material,
+            coat,
+            soft,
+            scale,
+            off_x,
+            off_y,
+        );
+        pixmap
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn composite_frame_into(
+        &mut self,
+        pixmap: &mut PixmapMut<'_>,
+        frame: &AvatarFrame,
+        material: Material,
+        coat: Option<&RenderedMaterial>,
+        soft: Option<&CachedSoftSprite>,
+        scale: f64,
+        off_x: f64,
+        off_y: f64,
+    ) {
+        let pixels = pixmap.width();
+        let can_cache_flat = material == Material::Flat
+            && coat.is_none()
+            && soft.is_none()
+            && off_x == 0.0
+            && off_y == 0.0
+            && pixels == pixmap.height()
+            && (scale - pixels as f64 / 100.0).abs() < 1e-6;
+
+        let flat_body_key = if can_cache_flat {
+            flat_body_key(frame, pixels)
+        } else {
+            None
+        };
+
+        if let Some(key) = flat_body_key {
+            let needs_bake = match &self.flat_body_cache {
+                Some(cached) => cached.key != key,
+                None => true,
+            };
+            if needs_bake {
+                self.ensure_cached_paths(frame);
+                let fill_color = hex_to_sk_color(&frame.color, DEFAULT_COLOR);
+                let mut fill_paint = Paint {
+                    anti_alias: true,
+                    ..Default::default()
+                };
+                fill_paint.set_color(fill_color);
+                let mut body_pm = match self.flat_body_cache.take() {
+                    Some(mut old) if old.pixmap.width() == pixels && old.pixmap.height() == pixels => {
+                        old.pixmap.data_mut().fill(0);
+                        old.pixmap
+                    }
+                    _ => Pixmap::new(pixels, pixels).expect("valid pixmap size"),
+                };
+                let mut body_mut = body_pm.as_mut();
+                for shape in &frame.shapes {
+                    match shape {
+                        FrameShape::Slice { key: skey, path, matrix } if !skey.starts_with("mark-") => {
+                            let Some(fp) = frame.paths.iter().find(|fp| fp.id == *path) else {
+                                continue;
+                            };
+                            let rule = if fp.even_odd {
+                                FillRule::EvenOdd
+                            } else {
+                                FillRule::Winding
+                            };
+                            if let Some((_, Some(sk_path))) = self.path_cache.get(path.as_str()) {
+                                let tf = matrix_to_skia(*matrix, scale, 0.0, 0.0);
+                                body_mut.fill_path(sk_path, &fill_paint, rule, tf, None);
+                            }
+                        }
+                        FrameShape::Paint { matrix, loops, fill, .. } => {
+                            let tf = matrix_to_skia(*matrix, scale, 0.0, 0.0);
+                            paint_loops_on_pixmap_mut(&mut body_mut, loops, fill, tf);
+                        }
+                        _ => {}
+                    }
+                }
+                let bounds = crate::blit::alpha_bounds(body_pm.data(), pixels);
+                self.flat_body_cache = Some(CachedFlatBody {
+                    key,
+                    pixmap: body_pm,
+                    bounds,
+                });
+            }
+
+            let fill_color = hex_to_sk_color(&frame.color, DEFAULT_COLOR);
+            let ink_color = hex_to_sk_color(&frame.ink, DEFAULT_EYE_COLOR);
+            let mut fill_paint = Paint {
+                anti_alias: true,
+                ..Default::default()
+            };
+            fill_paint.set_color(fill_color);
+
+            let mut body_painted = false;
+            let mut drew_any = false;
+            for shape in &frame.shapes {
+                match shape {
+                    FrameShape::Slice { key: skey, path, matrix } => {
+                        if skey.starts_with("mark-") {
+                            let m = mat_mul(frame.root, *matrix);
+                            let tf = matrix_to_skia(m, scale, 0.0, 0.0);
+                            if let Some(fp) = frame.paths.iter().find(|fp| fp.id == *path) {
+                                let rule = if fp.even_odd {
+                                    FillRule::EvenOdd
+                                } else {
+                                    FillRule::Winding
+                                };
+                                if !self.path_cache.contains_key(path.as_str()) {
+                                    let parsed = svg_path_to_skia(&fp.d);
+                                    self.path_cache.insert(fp.id.clone(), (fp.d.clone(), parsed));
+                                }
+                                if let Some((_, Some(sk_path))) = self.path_cache.get(path.as_str()) {
+                                    pixmap.fill_path(sk_path, &fill_paint, rule, tf, None);
+                                    drew_any = true;
+                                }
+                            }
+                        } else if !body_painted {
+                            body_painted = true;
+                            if let Some(cached) = &self.flat_body_cache {
+                                let root_tf = matrix_to_skia(frame.root, scale, 0.0, 0.0);
+                                draw_rgba_rect_bounded(
+                                    pixmap,
+                                    cached.pixmap.data(),
+                                    pixels,
+                                    cached.bounds,
+                                    0.0,
+                                    0.0,
+                                    100.0,
+                                    100.0,
+                                    root_tf,
+                                    !drew_any,
+                                );
+                                drew_any = true;
+                            }
+                        }
+                    }
+                    FrameShape::Paint { .. } => {
+                        if !body_painted {
+                            body_painted = true;
+                            if let Some(cached) = &self.flat_body_cache {
+                                let root_tf = matrix_to_skia(frame.root, scale, 0.0, 0.0);
+                                draw_rgba_rect_bounded(
+                                    pixmap,
+                                    cached.pixmap.data(),
+                                    pixels,
+                                    cached.bounds,
+                                    0.0,
+                                    0.0,
+                                    100.0,
+                                    100.0,
+                                    root_tf,
+                                    !drew_any,
+                                );
+                                drew_any = true;
+                            }
+                        }
+                    }
+                    FrameShape::Eye { matrix, mark, .. } => {
+                        let m = mat_mul(frame.root, *matrix);
+                        let tf = matrix_to_skia(m, scale, 0.0, 0.0);
+                        paint_eye_on_pixmap_mut(pixmap, mark, ink_color, tf);
+                        drew_any = true;
+                    }
+                    FrameShape::Ribbon { d, matrix, gradient, points, .. } => {
+                        let m = mat_mul(frame.root, *matrix);
+                        let tf = matrix_to_skia(m, scale, 0.0, 0.0);
+                        paint_ribbon_on_pixmap_mut(pixmap, d, points, gradient, tf);
+                        drew_any = true;
+                    }
+                }
+            }
+            return;
+        }
+
+        if coat.is_none() && soft.is_none() {
+            self.ensure_cached_paths(frame);
+        }
         let fill_color = hex_to_sk_color(&frame.color, DEFAULT_COLOR);
         let ink_color = hex_to_sk_color(&frame.ink, DEFAULT_EYE_COLOR);
-
-        struct PathMeta<'a> {
-            d: &'a str,
-            box_: Box2D,
-            round: bool,
-            rule: FillRule,
-        }
-
-        let mut path_meta: HashMap<&str, PathMeta<'_>> = HashMap::with_capacity(frame.paths.len());
-        for fp in &frame.paths {
-            let rule = if fp.even_odd {
-                FillRule::EvenOdd
-            } else {
-                FillRule::Winding
-            };
-            path_meta.insert(
-                &fp.id,
-                PathMeta {
-                    d: &fp.d,
-                    box_: fp.box_,
-                    round: fp.round,
-                    rule,
-                },
-            );
-        }
 
         let mut fill_paint = Paint {
             anti_alias: true,
@@ -694,55 +946,82 @@ impl AvatarRenderer {
 
         let mut coat_painted = false;
         let mut soft_painted = false;
+        let mut drew_any = false;
         for shape in &frame.shapes {
             match shape {
                 FrameShape::Slice { key, path, matrix } => {
                     let m = mat_mul(frame.root, *matrix);
                     let tf = matrix_to_skia(m, scale, off_x, off_y);
-                    let Some(meta) = path_meta.get(path.as_str()) else {
+                    let Some(fp) = frame.paths.iter().find(|fp| fp.id == *path) else {
                         continue;
+                    };
+                    let rule = if fp.even_odd {
+                        FillRule::EvenOdd
+                    } else {
+                        FillRule::Winding
                     };
                     if key.starts_with("mark-") {
                         let drew = self.draw_material_mark(
-                            &mut pixmap,
+                            pixmap,
                             material,
-                            meta.d,
-                            meta.box_,
-                            meta.round,
+                            &fp.d,
+                            fp.box_,
+                            fp.round,
                             scale,
                             &frame.color,
                             tf,
                         );
-                        if !drew
-                            && let Some((_, Some(sk_path))) = self.path_cache.get(path.as_str())
-                        {
-                            pixmap.fill_path(sk_path, &fill_paint, meta.rule, tf, None);
+                        if !drew {
+                            if !self.path_cache.contains_key(path.as_str()) {
+                                let parsed = svg_path_to_skia(&fp.d);
+                                self.path_cache.insert(fp.id.clone(), (fp.d.clone(), parsed));
+                            }
+                            if let Some((_, Some(sk_path))) = self.path_cache.get(path.as_str()) {
+                                pixmap.fill_path(sk_path, &fill_paint, rule, tf, None);
+                            }
                         }
+                        drew_any = true;
                     } else if let Some(sprite) = soft {
                         // The sprite takes the place of the slice stack, under the root's motion.
                         if !soft_painted {
                             soft_painted = true;
                             let body_tf = matrix_to_skia(mat_mul(frame.root, frame.body_matrix), scale, off_x, off_y);
-                            draw_rgba_rect(&mut pixmap, &sprite.premultiplied, sprite.size, 0.0, 0.0, 100.0, 100.0, body_tf);
+                            draw_rgba_rect_bounded(
+                                pixmap,
+                                &sprite.premultiplied,
+                                sprite.size,
+                                sprite.bounds,
+                                0.0,
+                                0.0,
+                                100.0,
+                                100.0,
+                                body_tf,
+                                !drew_any,
+                            );
+                            drew_any = true;
                         }
                     } else if let Some(c) = coat {
                         if !coat_painted {
                             coat_painted = true;
                             let root_tf = matrix_to_skia(frame.root, scale, off_x, off_y);
                             let radius = c.radius * frame.surface.scale;
-                            draw_rgba_rect(
-                                &mut pixmap,
+                            draw_rgba_rect_bounded(
+                                pixmap,
                                 &c.rgba,
                                 c.size,
+                                [0, 0, c.size, c.size],
                                 c.cx - radius,
                                 c.cy - radius,
                                 2.0 * radius,
                                 2.0 * radius,
                                 root_tf,
+                                !drew_any,
                             );
+                            drew_any = true;
                         }
                     } else if let Some((_, Some(sk_path))) = self.path_cache.get(path.as_str()) {
-                        pixmap.fill_path(sk_path, &fill_paint, meta.rule, tf, None);
+                        pixmap.fill_path(sk_path, &fill_paint, rule, tf, None);
+                        drew_any = true;
                     }
                 }
                 FrameShape::Eye { matrix, mark, .. } => {
@@ -751,7 +1030,8 @@ impl AvatarRenderer {
                     }
                     let m = mat_mul(frame.root, *matrix);
                     let tf = matrix_to_skia(m, scale, off_x, off_y);
-                    paint_eye_on_pixmap(&mut pixmap, mark, ink_color, tf);
+                    paint_eye_on_pixmap_mut(pixmap, mark, ink_color, tf);
+                    drew_any = true;
                 }
                 FrameShape::Paint { matrix, loops, fill, .. } => {
                     // The GPU materials have painted them already.
@@ -760,22 +1040,23 @@ impl AvatarRenderer {
                     }
                     let m = mat_mul(frame.root, *matrix);
                     let tf = matrix_to_skia(m, scale, off_x, off_y);
-                    paint_loops_on_pixmap(&mut pixmap, loops, fill, tf);
+                    paint_loops_on_pixmap_mut(pixmap, loops, fill, tf);
+                    drew_any = true;
                 }
                 FrameShape::Ribbon { d, matrix, gradient, points, .. } => {
                     let m = mat_mul(frame.root, *matrix);
                     let tf = matrix_to_skia(m, scale, off_x, off_y);
-                    paint_ribbon_on_pixmap(&mut pixmap, d, points, gradient, tf);
+                    paint_ribbon_on_pixmap_mut(pixmap, d, points, gradient, tf);
+                    drew_any = true;
                 }
             }
         }
-        pixmap
     }
 
     #[allow(clippy::too_many_arguments)]
     fn draw_material_mark(
         &mut self,
-        pixmap: &mut Pixmap,
+        pixmap: &mut PixmapMut<'_>,
         material: Material,
         d: &str,
         box_: Box2D,
@@ -918,9 +1199,39 @@ fn build_mark_outline_volume(
     Some((vol, scale, cx, cy, format!("mark|{key}")))
 }
 
+fn flat_body_key(frame: &AvatarFrame, pixels: u32) -> Option<FlatBodyKey> {
+    let mut path_id: Option<&str> = None;
+    let mut paint_count = 0usize;
+    for shape in &frame.shapes {
+        match shape {
+            FrameShape::Slice { key, path, .. } if !key.starts_with("mark-") => {
+                if path_id.is_none() {
+                    path_id = Some(path.as_str());
+                }
+            }
+            FrameShape::Paint { .. } => paint_count += 1,
+            _ => {}
+        }
+    }
+    let path_id = path_id?;
+    let v = frame.surface.view;
+    let q40 = |x: f64| (x * 40.0).round() as i32;
+    let q24 = |x: f64| (x * 24.0).round() as i32;
+    Some(FlatBodyKey {
+        path_id: path_id.to_string(),
+        color: frame.color.clone(),
+        ink: frame.ink.clone(),
+        pixels,
+        view: [q40(v.s_y), q40(v.c_y), q40(v.s_p), q40(v.c_p)],
+        body_scale: q40(frame.body_matrix[0]),
+        details: frame.surface.details.map(|[a, s]| [q24(a), q24(s)]),
+        paint_count,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_rgba_rect(
-    dst: &mut Pixmap,
+    dst: &mut PixmapMut<'_>,
     src_rgba: &[u8],
     src_size: u32,
     dx: f64,
@@ -929,11 +1240,38 @@ fn draw_rgba_rect(
     dh: f64,
     base_tf: Transform,
 ) {
+    draw_rgba_rect_bounded(
+        dst,
+        src_rgba,
+        src_size,
+        [0, 0, src_size, src_size],
+        dx,
+        dy,
+        dw,
+        dh,
+        base_tf,
+        false,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_rgba_rect_bounded(
+    dst: &mut PixmapMut<'_>,
+    src_rgba: &[u8],
+    src_size: u32,
+    src_rect: [u32; 4],
+    dx: f64,
+    dy: f64,
+    dw: f64,
+    dh: f64,
+    base_tf: Transform,
+    dst_empty: bool,
+) {
     if src_size == 0 {
         return;
     }
     let sx = (dw / src_size as f64) as f32;
     let sy = (dh / src_size as f64) as f32;
     let img_tf = Transform::from_translate(dx as f32, dy as f32).pre_scale(sx, sy);
-    crate::blit::blit_bilinear(dst, src_rgba, src_size, base_tf.pre_concat(img_tf));
+    crate::blit::blit_bilinear_rect(dst, src_rgba, src_size, src_rect, base_tf.pre_concat(img_tf), dst_empty);
 }
