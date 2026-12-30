@@ -31,6 +31,21 @@ jobs:
           key: release-apple
       - name: Build universal macOS + iOS XCFramework
         run: ./swift/scripts/build-xcframework.sh --all
+      - name: Build universal macOS dylib for Go
+        run: |
+          sdkroot="$(xcrun --sdk macosx --show-sdk-path)"
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            SDKROOT="$sdkroot" MACOSX_DEPLOYMENT_TARGET=14.0 \
+              cargo rustc --locked --release -p bot-mascot-ffi --lib --crate-type cdylib --target "$target"
+          done
+          mkdir -p dist stage/include
+          xcrun lipo -create \
+            target/aarch64-apple-darwin/release/libbot_mascot_ffi.dylib \
+            target/x86_64-apple-darwin/release/libbot_mascot_ffi.dylib \
+            -output stage/libbot_mascot_ffi.dylib
+          install_name_tool -id @rpath/libbot_mascot_ffi.dylib stage/libbot_mascot_ffi.dylib
+          cp crates/bot-mascot-ffi/include/bot_mascot.h stage/include/
+          tar -czf dist/bot-mascot-ffi-macos-universal.tar.gz -C stage .
       - name: Package XCFramework and compute SwiftPM checksum
         run: |
           mkdir -p dist
@@ -122,6 +137,7 @@ jobs:
 
           - **Apple (`BotMascotNative.xcframework.zip`)** — macOS 14+ (`arm64`, `x86_64`) and iOS 17+ (device `arm64`, simulator `arm64`/`x86_64`)
             - SwiftPM checksum: \`${xc_sum}\`
+          - **Go / macOS dylib (`bot-mascot-ffi-macos-universal.tar.gz`)** — universal `libbot_mascot_ffi.dylib` (`arm64` + `x86_64`) + `bot_mascot.h`
           - **WebAssembly (`bot-mascot-wasm-pkg.tar.gz`)** — prebuilt \`pkg/\` bundle and TypeScript definitions
           - **Linux FFI (`bot-mascot-ffi-linux-x86_64.tar.gz`)** — \`libbot_mascot_ffi.a\` + \`bot_mascot.h\`
           EOF

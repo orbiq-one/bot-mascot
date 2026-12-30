@@ -59,11 +59,15 @@ jobs:
       - run: cargo check --locked -p bot-mascot-wasm --target wasm32-unknown-unknown
 
   apple:
-    name: Apple (render Metal & Swift)
+    name: Apple (render Metal, Swift & Go)
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
       - uses: Swatinem/rust-cache@v2
         with:
           key: apple
@@ -75,9 +79,9 @@ jobs:
           restore-keys: swift-${{ runner.os }}-
       - name: Test Rust renderer (Metal)
         run: cargo test --locked -p bot-mascot-render
-      - name: Build single-arch XCFramework for Swift tests
+      - name: Build single-arch FFI libraries (staticlib & dylib)
         run: |
-          cargo rustc --locked -p bot-mascot-ffi --lib --crate-type staticlib
+          cargo rustc --locked -p bot-mascot-ffi --lib --crate-type staticlib --crate-type cdylib
           rm -rf swift/BotMascotNative.xcframework
           xcodebuild -create-xcframework \
             -library target/debug/libbot_mascot_ffi.a \
@@ -85,3 +89,9 @@ jobs:
             -output swift/BotMascotNative.xcframework
       - name: Test Swift package
         run: swift test
+      - name: Test Go package
+        working-directory: go
+        env:
+          CGO_ENABLED: 0
+          BOT_MASCOT_DYLIB: ${{ github.workspace }}/target/debug/libbot_mascot_ffi.dylib
+        run: go test ./...
