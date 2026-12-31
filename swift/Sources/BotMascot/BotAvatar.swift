@@ -176,14 +176,12 @@ public struct BotAvatar: View {
 
     private static func frameInterval(state: BotState, mood: BotMood) -> Duration {
         switch state {
-        case .idle where mood == .neutral, .thinking, .waiting:
+        case .idle where mood == .neutral || mood == .curious, .thinking, .waiting, .question, .sleeping, .blocked:
             // Slow breathing/sway states stay smooth at 15 FPS with half the CPU.
             return .milliseconds(66)
-        case .idle, .working, .done:
-            // Active bounces, darting, and celebration spins run at 24 FPS.
+        case .idle, .listening, .working, .speaking, .error, .done:
+            // Active bounces, darting, speech, recoil, and celebration spins run at 24 FPS.
             return .milliseconds(42)
-        case .blocked:
-            return .milliseconds(66)
         }
     }
 
