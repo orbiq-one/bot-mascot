@@ -1,6 +1,6 @@
 {
   "name": "@orbiq-one/bot-mascot-wasm",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "WebAssembly bindings and TypeScript mountAvatar wrapper for bot-mascot",
   "license": "MIT",
   "type": "module",

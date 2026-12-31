@@ -82,7 +82,7 @@ checksum = "0d8c1fef690941d3e7788d328517591fecc684c084084702d6ff1641e993699a"
 
 [[package]]
 name = "bot-mascot-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -90,7 +90,7 @@ dependencies = [
 
 [[package]]
 name = "bot-mascot-ffi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bot-mascot-core",
  "bot-mascot-render",
@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "bot-mascot-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bot-mascot-core",
  "bytemuck",
@@ -113,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "bot-mascot-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bot-mascot-core",
  "bot-mascot-render",
