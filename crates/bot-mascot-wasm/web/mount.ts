@@ -7,11 +7,23 @@ import {
   paintMaterialFrame,
   type FluffyMeshDataHandle,
   type GlassSdfDataHandle,
+  type MarkVolumeDataHandle,
   type MaterialFramePayload,
 } from './webgl';
 
-export type AvatarState = 'idle' | 'thinking' | 'working' | 'waiting' | 'blocked' | 'done';
-export type AvatarMood = 'neutral' | 'happy';
+export type AvatarState =
+  | 'idle'
+  | 'listening'
+  | 'thinking'
+  | 'working'
+  | 'speaking'
+  | 'waiting'
+  | 'question'
+  | 'blocked'
+  | 'error'
+  | 'sleeping'
+  | 'done';
+export type AvatarMood = 'neutral' | 'happy' | 'excited' | 'curious' | 'surprised';
 
 export interface AvatarFeature {
   id: string;
@@ -39,12 +51,11 @@ export interface AvatarDefinition {
 export type AvatarDetail = 'full' | 'simple';
 
 export interface MaterialToken {
-  readonly id: 'fluffy' | 'glass' | 'matte' | 'metal';
+  readonly id: 'fluffy' | 'glass' | 'metal';
 }
 
 export const fluffy: MaterialToken = Object.freeze({ id: 'fluffy' });
 export const glass: MaterialToken = Object.freeze({ id: 'glass' });
-export const matte: MaterialToken = Object.freeze({ id: 'matte' });
 export const metal: MaterialToken = Object.freeze({ id: 'metal' });
 export type AvatarMaterial = 'flat' | MaterialToken;
 
@@ -55,6 +66,8 @@ export interface AvatarOptions {
   state?: AvatarState;
   mood?: AvatarMood;
   followPointer?: boolean;
+  /** React to clicks (poke) and pointer rubbing (petting). Defaults to `true`. */
+  interactive?: boolean;
   lookAt?: { x: number; y: number } | null;
   holdGaze?: boolean;
   view?: { yaw: number; pitch: number };
@@ -68,6 +81,10 @@ export interface AvatarOptions {
 
 export interface MountedAvatar {
   update(partial: Partial<AvatarOptions>): void;
+  /** Trigger a playful click/poke reaction. */
+  poke(): void;
+  /** Feed petting energy (`0..1`, default `0.7`). */
+  pet(strength?: number): void;
   destroy(): void;
 }
 
@@ -82,6 +99,9 @@ export interface WasmAvatarHandle {
   setReducedMotion(reduced: boolean): void;
   setMaterial(material: string): void;
   setDetail(detail?: string): void;
+  poke(nowMs: number): void;
+  pet(nowMs: number, strength: number): void;
+  cancelReaction(): void;
   renderSvg(timeS: number): string;
   stepAndPaintFlat(
     renderer: unknown,
@@ -93,6 +113,7 @@ export interface WasmAvatarHandle {
     targetY: number,
     hold: boolean,
     pixels: number,
+    bleed?: number,
   ): void;
   buildFluffyMesh(cell: number): FluffyMeshDataHandle;
   bakeGlassSdf(hiRes: boolean): GlassSdfDataHandle;
@@ -117,12 +138,14 @@ export interface WasmAvatarHandle {
     targetY: number,
     hold: boolean,
     pixels: number,
+    bleed?: number,
   ): void | Promise<void>;
   free(): void;
 }
 
 export interface WasmBindings {
   buildCapsuleMesh(radius: number, halfHeight: number, cell: number): FluffyMeshDataHandle;
+  buildMarkVolume?(d: string, bx: number, by: number, bw: number, bh: number): MarkVolumeDataHandle | undefined;
   avatarSilhouetteJson(shape: string): string;
   dyeRampRgba(colorHex: string): Uint8Array;
   pointerGaze(
@@ -186,6 +209,14 @@ export function avatarSilhouette(
 }
 
 /**
+ * Transparent viewBox overscan (in 0..100 viewBox units) on each side of the canvas so orbiting
+ * ribbons, bounce, marks, and fluffy pile bleed naturally outside the layout box just like
+ * `<svg viewBox="0 0 100 100" overflow="visible">`.
+ */
+const CANVAS_BLEED = 40;
+const CANVAS_SPAN = 100 + 2 * CANVAS_BLEED;
+
+/**
  * Mount a live or still avatar into `element` using the zero-JSON Rust/WASM renderer.
  */
 export function mountAvatar(
@@ -216,12 +247,21 @@ export function mountAvatar(
     handle.setView(opts.view !== undefined, opts.view?.yaw ?? 0, opts.view?.pitch ?? 0);
     handle.setReducedMotion(resolveReduced(opts.reducedMotion));
     handle.setMaterial(materialNameOf(opts.material));
+    if (opts.interactive === false) {
+      handle.cancelReaction();
+    }
     handle.setDetail(opts.detail);
   };
   syncOptions(false);
 
+  let setRelative = false;
+  if (typeof window !== 'undefined' && window.getComputedStyle(element).position === 'static') {
+    element.style.position = 'relative';
+    setRelative = true;
+  }
+
   const canvas = document.createElement('canvas');
-  canvas.style.cssText = 'width:100%;height:100%;display:block';
+  canvas.style.cssText = `position:absolute;inset:-${CANVAS_BLEED}%;width:${CANVAS_SPAN}%;height:${CANVAS_SPAN}%;display:block;pointer-events:none`;
   element.replaceChildren(canvas);
 
   const applyAria = () => {
@@ -246,6 +286,72 @@ export function mountAvatar(
   };
   window.addEventListener('pointermove', onPointerMove, { passive: true });
   window.addEventListener('pointerleave', onPointerLeave, { passive: true });
+
+  // Interactive click (poke) and deliberate back-and-forth rub (pet) gestures.
+  let pressDown: { id: number; x: number; y: number; at: number } | null = null;
+  let lastRub: { x: number; y: number; dx: number; at: number } | null = null;
+  let rubDistance = 0;
+  let rubReversals = 0;
+
+  const resetRub = () => {
+    lastRub = null;
+    rubDistance = 0;
+    rubReversals = 0;
+  };
+
+  const onElPointerDown = (e: PointerEvent) => {
+    resetRub();
+    if (opts.interactive === false || opts.still || e.button !== 0) return;
+    pressDown = { id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now() };
+  };
+  const onElPointerUp = (e: PointerEvent) => {
+    if (!pressDown || pressDown.id !== e.pointerId) return;
+    const d = pressDown;
+    pressDown = null;
+    if (opts.interactive === false || opts.still) return;
+    const dist = Math.hypot(e.clientX - d.x, e.clientY - d.y);
+    if (dist < 6 && performance.now() - d.at < 350) {
+      handle.poke(performance.now());
+    }
+  };
+  const onElPointerCancel = () => {
+    pressDown = null;
+    resetRub();
+  };
+  const onElPointerMove = (e: PointerEvent) => {
+    if (opts.interactive === false || opts.still || e.buttons !== 0) {
+      if (e.buttons !== 0) handle.cancelReaction();
+      resetRub();
+      return;
+    }
+    const now = performance.now();
+    if (lastRub && now - lastRub.at < 220) {
+      const dx = e.clientX - lastRub.x;
+      const dy = e.clientY - lastRub.y;
+      const step = Math.hypot(dx, dy);
+      rubDistance += step;
+      if (Math.abs(dx) > 2 && lastRub.dx !== 0 && Math.sign(dx) !== Math.sign(lastRub.dx)) {
+        rubReversals += 1;
+      }
+      // Require deliberate back-and-forth petting rather than a single cursor pass-through.
+      if (rubReversals >= 1 && rubDistance > 75) {
+        handle.pet(now, Math.min(1, step / 24));
+      }
+      lastRub = { x: e.clientX, y: e.clientY, dx: Math.abs(dx) > 2 ? dx : lastRub.dx, at: now };
+    } else {
+      rubDistance = 0;
+      rubReversals = 0;
+      lastRub = { x: e.clientX, y: e.clientY, dx: 0, at: now };
+    }
+  };
+  const onElPointerLeave = () => {
+    resetRub();
+  };
+  element.addEventListener('pointerdown', onElPointerDown, { passive: true });
+  element.addEventListener('pointerup', onElPointerUp, { passive: true });
+  element.addEventListener('pointercancel', onElPointerCancel, { passive: true });
+  element.addEventListener('pointermove', onElPointerMove, { passive: true });
+  element.addEventListener('pointerleave', onElPointerLeave, { passive: true });
 
   // Observers replace a per-frame getBoundingClientRect (a forced layout) and skip offscreen frames.
   let boxW = 0;
@@ -284,7 +390,8 @@ export function mountAvatar(
     }
     const cssSize = Math.max(16, Math.round(Math.min(boxW, boxH) || 96));
     const dpr = window.devicePixelRatio || 1;
-    const pixels = Math.min(1024, Math.max(32, Math.round(cssSize * dpr)));
+    const basePixels = Math.min(1024, Math.max(32, Math.round(cssSize * dpr)));
+    const canvasPixels = Math.round((basePixels * CANVAS_SPAN) / 100);
     const mat = materialNameOf(opts.material);
     const timeS = opts.still ? 0 : (now - startedAt) / 1000;
 
@@ -327,7 +434,8 @@ export function mountAvatar(
         tx,
         ty,
         opts.holdGaze === true,
-        pixels,
+        canvasPixels,
+        CANVAS_BLEED,
       );
     } else {
       if (canvas.parentElement !== element) element.replaceChildren(canvas);
@@ -341,10 +449,10 @@ export function mountAvatar(
             tx,
             ty,
             opts.holdGaze === true,
-            pixels,
+            basePixels,
           ),
         ) as MaterialFramePayload;
-        paintMaterialFrame(glr, canvas, mat, handle, wasm, frame, pixels);
+        paintMaterialFrame(glr, canvas, mat, handle, wasm, frame, canvasPixels, CANVAS_BLEED);
       } else {
         handle.stepAndPaintFlat(
           sharedRenderer,
@@ -355,7 +463,8 @@ export function mountAvatar(
           tx,
           ty,
           opts.holdGaze === true,
-          pixels,
+          canvasPixels,
+          CANVAS_BLEED,
         );
       }
     }
@@ -387,14 +496,28 @@ export function mountAvatar(
         rafId = requestAnimationFrame(loop);
       }
     },
+    poke() {
+      if (destroyed || opts.still) return;
+      handle.poke(performance.now());
+    },
+    pet(strength = 0.7) {
+      if (destroyed || opts.still) return;
+      handle.pet(performance.now(), strength);
+    },
     destroy() {
       destroyed = true;
       cancelAnimationFrame(rafId);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerleave', onPointerLeave);
+      element.removeEventListener('pointerdown', onElPointerDown);
+      element.removeEventListener('pointerup', onElPointerUp);
+      element.removeEventListener('pointercancel', onElPointerCancel);
+      element.removeEventListener('pointermove', onElPointerMove);
+      element.removeEventListener('pointerleave', onElPointerLeave);
       resizeObserver?.disconnect();
       intersectionObserver?.disconnect();
       handle.free();
+      if (setRelative) element.style.position = '';
       element.replaceChildren();
     },
   };

@@ -14,6 +14,7 @@ interface StageProps {
   state: AvatarState;
   mood: AvatarMood;
   followCursor: boolean;
+  interactive: boolean;
   /** Forced on or off, or "system" to follow prefers-reduced-motion. */
   reducedMotion: boolean | "system";
   /** Whether motion is reduced right now (resolved), for the reset easing. */
@@ -32,8 +33,8 @@ const clampPitch = (p: number) => Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, p
 /** Keep yaw in -π..π so a reset never spins the long way round. */
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
-export function Stage({ definition, color, material, state, mood, followCursor, reducedMotion, reduced, view, onView, onState, onMood, onMaterial, children }: StageProps) {
-  const drag = useRef<{ id: number; x: number; y: number; start: ViewAngle } | null>(null);
+export function Stage({ definition, color, material, state, mood, followCursor, interactive, reducedMotion, reduced, view, onView, onState, onMood, onMaterial, children }: StageProps) {
+  const drag = useRef<{ id: number; x: number; y: number; start: ViewAngle; moved: boolean } | null>(null);
   const [dragging, setDragging] = useState(false);
   const easing = useRef(0);
   const turned = Math.abs(view.yaw) > 0.01 || Math.abs(view.pitch) > 0.01;
@@ -60,13 +61,17 @@ export function Stage({ definition, color, material, state, mood, followCursor, 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     cancelAnimationFrame(easing.current);
-    e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, start: view };
-    setDragging(true);
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, start: view, moved: false };
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
+    if (!d.moved) {
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) return;
+      d.moved = true;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setDragging(true);
+    }
     const next = {
       yaw: d.start.yaw + (e.clientX - d.x) * 0.011,
       pitch: clampPitch(d.start.pitch - (e.clientY - d.y) * 0.009),
@@ -74,10 +79,13 @@ export function Stage({ definition, color, material, state, mood, followCursor, 
     onView(next);
   };
   const endDrag = (e: PointerEvent<HTMLDivElement>) => {
-    if (drag.current?.id !== e.pointerId) return;
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
     drag.current = null;
-    setDragging(false);
-    onView({ yaw: wrap(view.yaw), pitch: view.pitch });
+    if (d.moved) {
+      setDragging(false);
+      onView({ yaw: wrap(view.yaw), pitch: view.pitch });
+    }
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -124,7 +132,7 @@ export function Stage({ definition, color, material, state, mood, followCursor, 
       tabIndex={0}
       role="group"
       aria-roledescription="3D preview"
-      aria-label={`${definition.name}. Drag or use arrow keys to turn; Home resets the view; 1 to 6 pick a state; M changes the mood.`}
+      aria-label={`${definition.name}. Drag or use arrow keys to turn; Home resets the view; 1 to 9 pick a state; M changes the mood.`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
@@ -141,11 +149,12 @@ export function Stage({ definition, color, material, state, mood, followCursor, 
         mood={mood}
         view={view}
         followPointer={followCursor}
+        interactive={interactive}
         holdGaze={dragging}
         reducedMotion={reducedMotion}
         label=""
       />
-      {material === "glass" && state !== "thinking" && state !== "blocked" ? (
+      {material === "glass" ? (
         <div
           className="stage-glass-caustic"
           aria-hidden="true"

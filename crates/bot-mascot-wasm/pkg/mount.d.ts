@@ -1,10 +1,10 @@
 /**
  * Drop-in `mountAvatar` TypeScript wrapper backed by `bot-mascot-wasm`.
- * Uses Canvas2D for `flat` and `soft`, and a shared WebGL2 shader driver for the other materials.
+ * Uses Canvas2D for `flat`, and a shared WebGL2 shader driver for the other materials.
  */
-import { type FluffyMeshDataHandle, type GlassSdfDataHandle } from './webgl';
-export type AvatarState = 'idle' | 'thinking' | 'working' | 'waiting' | 'blocked' | 'done';
-export type AvatarMood = 'neutral' | 'happy';
+import { type FluffyMeshDataHandle, type GlassSdfDataHandle, type MarkVolumeDataHandle } from './webgl';
+export type AvatarState = 'idle' | 'listening' | 'thinking' | 'working' | 'speaking' | 'waiting' | 'question' | 'blocked' | 'error' | 'sleeping' | 'done';
+export type AvatarMood = 'neutral' | 'happy' | 'excited' | 'curious' | 'surprised';
 export interface AvatarFeature {
     id: string;
     path: string;
@@ -39,14 +39,11 @@ export interface AvatarDefinition {
 /** `simple` draws the body and eyes alone. */
 export type AvatarDetail = 'full' | 'simple';
 export interface MaterialToken {
-    readonly id: 'fluffy' | 'glass' | 'matte' | 'metal' | 'soft';
+    readonly id: 'fluffy' | 'glass' | 'metal';
 }
 export declare const fluffy: MaterialToken;
 export declare const glass: MaterialToken;
-export declare const matte: MaterialToken;
 export declare const metal: MaterialToken;
-/** Shaded from within, always seen from the front. */
-export declare const soft: MaterialToken;
 export type AvatarMaterial = 'flat' | MaterialToken;
 export interface AvatarOptions {
     definition: AvatarDefinition;
@@ -55,6 +52,8 @@ export interface AvatarOptions {
     state?: AvatarState;
     mood?: AvatarMood;
     followPointer?: boolean;
+    /** React to clicks (poke) and pointer rubbing (petting). Defaults to `true`. */
+    interactive?: boolean;
     lookAt?: {
         x: number;
         y: number;
@@ -73,6 +72,10 @@ export interface AvatarOptions {
 }
 export interface MountedAvatar {
     update(partial: Partial<AvatarOptions>): void;
+    /** Trigger a playful click/poke reaction. */
+    poke(): void;
+    /** Feed petting energy (`0..1`, default `0.7`). */
+    pet(strength?: number): void;
     destroy(): void;
 }
 export interface WasmAvatarHandle {
@@ -86,18 +89,22 @@ export interface WasmAvatarHandle {
     setReducedMotion(reduced: boolean): void;
     setMaterial(material: string): void;
     setDetail(detail?: string): void;
+    poke(nowMs: number): void;
+    pet(nowMs: number, strength: number): void;
+    cancelReaction(): void;
     renderSvg(timeS: number): string;
-    stepAndPaintFlat(renderer: unknown, canvas: HTMLCanvasElement, nowMs: number, timeS: number, hasTarget: boolean, targetX: number, targetY: number, hold: boolean, pixels: number): void;
+    stepAndPaintFlat(renderer: unknown, canvas: HTMLCanvasElement, nowMs: number, timeS: number, hasTarget: boolean, targetX: number, targetY: number, hold: boolean, pixels: number, bleed?: number): void;
     buildFluffyMesh(cell: number): FluffyMeshDataHandle;
     bakeGlassSdf(hiRes: boolean): GlassSdfDataHandle;
     bakeMetalSdf(hiRes: boolean): GlassSdfDataHandle;
     paintLayersJson(): string;
     stepMaterialFrameJson(nowMs: number, timeS: number, hasTarget: boolean, targetX: number, targetY: number, hold: boolean, pixels: number): string;
-    stepAndPaintGpu(renderer: unknown, canvas: HTMLCanvasElement, nowMs: number, timeS: number, hasTarget: boolean, targetX: number, targetY: number, hold: boolean, pixels: number): void | Promise<void>;
+    stepAndPaintGpu(renderer: unknown, canvas: HTMLCanvasElement, nowMs: number, timeS: number, hasTarget: boolean, targetX: number, targetY: number, hold: boolean, pixels: number, bleed?: number): void | Promise<void>;
     free(): void;
 }
 export interface WasmBindings {
     buildCapsuleMesh(radius: number, halfHeight: number, cell: number): FluffyMeshDataHandle;
+    buildMarkVolume?(d: string, bx: number, by: number, bw: number, bh: number): MarkVolumeDataHandle | undefined;
     avatarSilhouetteJson(shape: string): string;
     dyeRampRgba(colorHex: string): Uint8Array;
     pointerGaze(px: number, py: number, left: number, top: number, width: number, height: number, originX: number, originY: number): Float64Array | number[];

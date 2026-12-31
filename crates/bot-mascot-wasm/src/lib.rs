@@ -7,15 +7,18 @@
 //! Enable feature `wgpu-backend` to also bundle `tiny-skia` + `wgpu` inside WASM.
 
 use bot_mascot_core::color::{parse_hex, Rgb};
-use bot_mascot_core::path::Bounds;
+use bot_mascot_core::path::{
+    bounds, filled_area, flatten_path, parse_path, place_path, serialize_path, Bounds,
+};
 use bot_mascot_core::render::{loops_path, mat_mul};
+use bot_mascot_core::validate::analyze_body;
 use bot_mascot_core::{
-    avatar_frame, examples as core_examples, get_example as core_get_example, pointer_gaze,
-    render_avatar_scene, render_avatar_svg, scene_frame, validate_avatar_value, Animator,
-    AnimatorInput, AvatarDefinition, AvatarDetail, AvatarMood, AvatarMotion, AvatarState, EyeMark, FramePath, FrameShape,
-    GazeTarget, PreparedAvatar, Rect, RenderOptions, Silhouette, StateInput, SurfacePaint, ValidationResult,
-    ViewRotation,
-    DEFAULT_COLOR, DEFAULT_DEPTH, DEFAULT_EYE_COLOR,
+    avatar_frame, build_volume, examples as core_examples, get_example as core_get_example,
+    pointer_gaze, render_avatar_scene, render_avatar_svg, scene_frame, validate_avatar_value,
+    Animator, AnimatorInput, AvatarBody, AvatarDefinition, AvatarDetail, AvatarEyes, AvatarMood,
+    AvatarMotion, AvatarState, Box2D, EyeMark, FramePath, FrameShape, GazeTarget, PreparedAvatar,
+    Rect, RenderOptions, Silhouette, StateInput, SurfacePaint, ValidationResult, ViewRotation,
+    Volume, DEFAULT_COLOR, DEFAULT_DEPTH, DEFAULT_EYE_COLOR,
 };
 use bot_mascot_render::fluffy::{build_mesh, dye_ramp, MeshOptions};
 use bot_mascot_render::glass::{bake_volume_3d, bake_volume_3d_with, GlassStyle, GRID_HI, GRID_LO};
@@ -63,6 +66,7 @@ impl JsRenderOptions {
             motion: self.motion.as_deref().and_then(AvatarMotion::parse),
             state_age: self.state_age,
             motion_blend: None,
+            reaction: None,
             reduced_motion: self.reduced_motion.unwrap_or(false),
             detail: self.detail.as_deref().and_then(AvatarDetail::parse).unwrap_or_default(),
         }
@@ -300,6 +304,120 @@ pub fn build_capsule_mesh(radius: f64, half_height: f64, cell: f64) -> FluffyMes
     fluffy_mesh_data(&MaterialShape::Capsule(Capsule { bounds, radius }), cell)
 }
 
+fn glass_sdf_data_for_vol(vol: &Volume, hi_res: bool, metal: bool) -> GlassSdfData {
+    let b = vol.bounds;
+    let rx = (b.max_x - b.min_x) / 2.0;
+    let ry = (b.max_y - b.min_y) / 2.0;
+    let (nxy, nz) = if hi_res { GRID_HI } else { GRID_LO };
+    let sdf = if metal {
+        bake_volume_3d_with(vol, nxy, nz, &GlassStyle::Metal.sdf_options())
+    } else {
+        bake_volume_3d(vol, nxy, nz)
+    };
+    let radius = ((rx * rx + ry * ry + sdf.half_depth * sdf.half_depth).sqrt() + 4.0).ceil();
+    GlassSdfData {
+        data_f16: sdf.data_f16,
+        nxy: nxy as u32,
+        nz: sdf.nz as u32,
+        box_min: sdf.box_min,
+        box_span: sdf.box_span,
+        voxel_step: sdf.voxel_step,
+        cx: b.min_x + rx,
+        cy: b.min_y + ry,
+        bottom_y: sdf.bottom_y,
+        radius,
+        half_depth: sdf.half_depth,
+        two_sided: sdf.two_sided,
+    }
+}
+
+/// 3D volume for a custom vector mark (`?`, `zZz`, `♥`, etc.), matching native `bot-mascot-render`.
+#[wasm_bindgen]
+pub struct MarkVolumeData {
+    vol: Volume,
+    scale: f64,
+    cx: f64,
+    cy: f64,
+    key: String,
+}
+
+#[wasm_bindgen]
+impl MarkVolumeData {
+    #[wasm_bindgen(getter)]
+    pub fn scale(&self) -> f64 {
+        self.scale
+    }
+    #[wasm_bindgen(getter)]
+    pub fn cx(&self) -> f64 {
+        self.cx
+    }
+    #[wasm_bindgen(getter)]
+    pub fn cy(&self) -> f64 {
+        self.cy
+    }
+    #[wasm_bindgen(getter)]
+    pub fn key(&self) -> String {
+        self.key.clone()
+    }
+    #[wasm_bindgen(js_name = buildFluffyMesh)]
+    pub fn build_fluffy_mesh(&self, cell: f64) -> FluffyMeshData {
+        fluffy_mesh_data(&MaterialShape::Volume(&self.vol), cell)
+    }
+    #[wasm_bindgen(js_name = bakeGlassSdf)]
+    pub fn bake_glass_sdf(&self, hi_res: bool) -> GlassSdfData {
+        glass_sdf_data_for_vol(&self.vol, hi_res, false)
+    }
+    #[wasm_bindgen(js_name = bakeMetalSdf)]
+    pub fn bake_metal_sdf(&self, hi_res: bool) -> GlassSdfData {
+        glass_sdf_data_for_vol(&self.vol, hi_res, true)
+    }
+    #[wasm_bindgen(js_name = paintLayersJson)]
+    pub fn paint_layers_json(&self) -> String {
+        "[]".into()
+    }
+}
+
+#[wasm_bindgen(js_name = buildMarkVolume)]
+pub fn build_mark_volume(d: &str, bx: f64, by: f64, bw: f64, bh: f64) -> Option<MarkVolumeData> {
+    const RADIUS: f64 = 12.0;
+    const CENTRE: f64 = 50.0;
+    const FIT: f64 = 84.0;
+    let box_ = Box2D { x: bx, y: by, w: bw, h: bh };
+    let segs = parse_path(d, false).ok()?;
+    let cx = box_.x + box_.w / 2.0;
+    let cy = box_.y + box_.h / 2.0;
+    let moved = |s: f64| place_path(&segs, [cx, cy], s, [CENTRE, CENTRE]);
+    let fit = FIT / box_.w.max(box_.h);
+    let polys = flatten_path(&moved(fit));
+    let mut round = 0.0;
+    for poly in &polys {
+        let len = poly.len();
+        for i in 0..len {
+            let [x, y] = poly[i];
+            let [nx, ny] = poly[(i + 1) % len];
+            round += (nx - x).hypot(ny - y);
+        }
+    }
+    let area = filled_area(&polys, bounds(&polys)) as f64;
+    let stroke = (2.0 * area) / round;
+    let scale = fit * (1.0f64).min((2.0 * RADIUS) / stroke);
+    if !(stroke > 0.0 && scale.is_finite()) {
+        return None;
+    }
+    let key = serialize_path(&moved(scale));
+    let def = AvatarDefinition {
+        version: 1,
+        id: "mark".into(),
+        name: "mark".into(),
+        body: AvatarBody { path: key.clone() },
+        eyes: AvatarEyes { x: CENTRE, y: CENTRE, spacing: 10.0, scale: 1.0 },
+        details: Default::default(),
+    };
+    let body = analyze_body(&key, false).ok()?;
+    let vol = build_volume(&def, 1.0, Some(&body));
+    Some(MarkVolumeData { vol, scale, cx, cy, key: format!("mark|{key}") })
+}
+
 /// Pre-baked 3D R16F glass SDF (mirrored front to back unless `twoSided`) for direct WebGL2 3D texture upload.
 #[wasm_bindgen]
 pub struct GlassSdfData {
@@ -394,6 +512,10 @@ enum OverlayShape {
         /// Width and height of a mark that is a dot or upright bar around its origin.
         #[serde(skip_serializing_if = "Option::is_none")]
         capsule: Option<[f64; 2]>,
+        #[serde(rename = "box", skip_serializing_if = "Option::is_none")]
+        box_: Option<[f64; 4]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fill: Option<String>,
     },
     Ribbon {
         d: String,
@@ -629,6 +751,21 @@ impl WasmAvatar {
         self.material = Material::parse(material).unwrap_or(Material::Flat);
     }
 
+    #[wasm_bindgen]
+    pub fn poke(&mut self, now_ms: f64) {
+        self.animator.poke(now_ms);
+    }
+
+    #[wasm_bindgen]
+    pub fn pet(&mut self, now_ms: f64, strength: f64) {
+        self.animator.pet(now_ms, strength);
+    }
+
+    #[wasm_bindgen(js_name = cancelReaction)]
+    pub fn cancel_reaction(&mut self) {
+        self.animator.cancel_reaction();
+    }
+
     #[wasm_bindgen(js_name = renderSvg)]
     pub fn render_svg(&mut self, time_s: f64) -> String {
         self.options.time = Some(time_s);
@@ -791,6 +928,8 @@ impl WasmAvatar {
                                 even_odd: fp.even_odd,
                                 matrix: mat_mul(frame.root, *matrix),
                                 capsule: fp.round.then_some([fp.box_.w, fp.box_.h]),
+                                box_: (!fp.round).then_some([fp.box_.x, fp.box_.y, fp.box_.w, fp.box_.h]),
+                                fill: fp.fill.clone(),
                             };
                             if seen_body {
                                 front_shapes.push(item);
@@ -879,6 +1018,7 @@ impl WasmAvatar {
         self.options.gaze = step.gaze;
         self.options.motion_blend = step.motion_blend;
         self.options.state_age = Some(step.state_age);
+        self.options.reaction = step.reaction;
         self.options.size = Some(pixels as f64);
     }
 
@@ -896,8 +1036,20 @@ impl WasmAvatar {
         target_y: f64,
         hold: bool,
         pixels: u32,
+        bleed: Option<f64>,
     ) -> Result<(), JsValue> {
-        self.step_internal(now_ms, time_s, has_target, target_x, target_y, hold, pixels);
+        let bleed = bleed.unwrap_or(0.0).max(0.0);
+        let span = 100.0 + 2.0 * bleed;
+        let base_pixels = ((pixels as f64) * (100.0 / span)).round().max(1.0) as u32;
+        self.step_internal(
+            now_ms,
+            time_s,
+            has_target,
+            target_x,
+            target_y,
+            hold,
+            base_pixels,
+        );
         let frame = self.prepared.live_frame(&self.options);
         if canvas.width() != pixels || canvas.height() != pixels {
             canvas.set_width(pixels);
@@ -908,7 +1060,8 @@ impl WasmAvatar {
             .ok_or_else(|| JsValue::from_str("2d canvas context unavailable"))?
             .dyn_into::<CanvasRenderingContext2d>()?;
 
-        let scale = pixels as f64 / 100.0;
+        let scale = pixels as f64 / span;
+        let off = bleed * scale;
         ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)?;
         ctx.clear_rect(0.0, 0.0, pixels as f64, pixels as f64);
         ctx.set_line_cap("round");
@@ -927,8 +1080,8 @@ impl WasmAvatar {
                         scale * m[1],
                         scale * m[2],
                         scale * m[3],
-                        scale * m[4],
-                        scale * m[5],
+                        scale * m[4] + off,
+                        scale * m[5] + off,
                     )?;
                     if let Some(fp) = paths.get(path.as_str()) {
                         let rule = if fp.even_odd {
@@ -937,7 +1090,13 @@ impl WasmAvatar {
                             CanvasWindingRule::Nonzero
                         };
                         let p2d = renderer.get_or_create_path(path, &fp.d)?;
-                        ctx.fill_with_path_2d_and_winding(p2d, rule);
+                        if let Some(fill) = fp.fill.as_deref() {
+                            ctx.set_fill_style_str(fill);
+                            ctx.fill_with_path_2d_and_winding(p2d, rule);
+                            ctx.set_fill_style_str(&frame.color);
+                        } else {
+                            ctx.fill_with_path_2d_and_winding(p2d, rule);
+                        }
                     }
                 }
                 FrameShape::Eye { matrix, mark, .. } => {
@@ -947,8 +1106,8 @@ impl WasmAvatar {
                         scale * m[1],
                         scale * m[2],
                         scale * m[3],
-                        scale * m[4],
-                        scale * m[5],
+                        scale * m[4] + off,
+                        scale * m[5] + off,
                     )?;
                     ctx.set_fill_style_str(&frame.ink);
                     match mark {
@@ -982,8 +1141,8 @@ impl WasmAvatar {
                         scale * m[1],
                         scale * m[2],
                         scale * m[3],
-                        scale * m[4],
-                        scale * m[5],
+                        scale * m[4] + off,
+                        scale * m[5] + off,
                     )?;
                     ctx.begin_path();
                     for pts in loops {
@@ -1007,8 +1166,8 @@ impl WasmAvatar {
                         scale * m[1],
                         scale * m[2],
                         scale * m[3],
-                        scale * m[4],
-                        scale * m[5],
+                        scale * m[4] + off,
+                        scale * m[5] + off,
                     )?;
                     let g = ctx.create_linear_gradient(
                         gradient.x1,
@@ -1054,9 +1213,10 @@ impl WasmAvatar {
         target_y: f64,
         hold: bool,
         pixels: u32,
+        bleed: Option<f64>,
     ) -> Result<(), JsValue> {
         self.step_and_paint_flat(
-            renderer, canvas, now_ms, time_s, has_target, target_x, target_y, hold, pixels,
+            renderer, canvas, now_ms, time_s, has_target, target_x, target_y, hold, pixels, bleed,
         )
     }
 

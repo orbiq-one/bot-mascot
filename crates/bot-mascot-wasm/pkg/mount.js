@@ -1862,17 +1862,68 @@ class SharedWebGLRenderer {
     canvas.getContext("2d")?.drawImage(this.canvas, 0, 0);
     if (this.marks.size >= MAX_MARKS)
       this.marks.clear();
-    const sprite = { canvas, radius: coat.radius / (2 * MARK_RADIUS) };
+    const sprite = { canvas, dx: 0, dy: 0, radius: coat.radius / (2 * MARK_RADIUS) };
     this.marks.set(key, sprite);
     return sprite;
   }
+  outlineMarkSprite(material, wasm, body, d, box, scale) {
+    if (!wasm.buildMarkVolume)
+      return null;
+    const [bx, by, bw, bh] = box;
+    const densityBucket = Math.min(8, Math.max(0.5, 2 ** Math.ceil(Math.log2(1.12 * scale))));
+    const key = `outline|${material}|${body.color}|${d}|${densityBucket}`;
+    const hit = this.marks.get(key);
+    if (hit)
+      return hit;
+    const vol = wasm.buildMarkVolume(d, bx, by, bw, bh);
+    if (!vol)
+      return null;
+    try {
+      const mScale = vol.scale;
+      const density = Math.min(8, Math.max(0.5, 2 ** Math.ceil(Math.log2(1.12 * scale / mScale))));
+      const coat = this.render(material, vol, wasm, {
+        ...body,
+        shapeKey: vol.key,
+        ink: body.color,
+        inkRgb: body.colorRgb,
+        view: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        eyes: [],
+        paintKey: undefined,
+        mouth: undefined,
+        capsule: undefined
+      }, density);
+      const canvas = document.createElement("canvas");
+      canvas.width = coat.pixels;
+      canvas.height = coat.pixels;
+      canvas.getContext("2d")?.drawImage(this.canvas, 0, 0);
+      if (this.marks.size >= MAX_MARKS)
+        this.marks.clear();
+      const r = coat.radius / mScale;
+      const dx = vol.cx + (coat.cx - 50) / mScale - r;
+      const dy = vol.cy + (coat.cy - 50) / mScale - r;
+      const sprite = { canvas, dx, dy, radius: r };
+      this.marks.set(key, sprite);
+      return sprite;
+    } finally {
+      vol.free();
+    }
+  }
   paintMark(ctx, mark, material, source, wasm, body, scale) {
-    if (!mark.capsule)
-      return false;
-    const sprite = this.markSprite(material, source, wasm, body, mark.capsule, scale);
-    const r = sprite.radius * mark.capsule[0];
-    ctx.drawImage(sprite.canvas, -r, -r, 2 * r, 2 * r);
-    return true;
+    const tinted = mark.fill ? { ...body, color: mark.fill, colorRgb: parseHexRgb(mark.fill, body.colorRgb) } : body;
+    if (mark.capsule) {
+      const sprite = this.markSprite(material, source, wasm, tinted, mark.capsule, scale);
+      const r = sprite.radius * mark.capsule[0];
+      ctx.drawImage(sprite.canvas, -r, -r, 2 * r, 2 * r);
+      return true;
+    }
+    if (mark.box) {
+      const sprite = this.outlineMarkSprite(material, wasm, tinted, mark.d, mark.box, scale);
+      if (!sprite)
+        return false;
+      ctx.drawImage(sprite.canvas, sprite.dx, sprite.dy, 2 * sprite.radius, 2 * sprite.radius);
+      return true;
+    }
+    return false;
   }
   ensureGlassGeo(source, shapeKey, hiRes, metal = false) {
     const key = `${shapeKey}|${hiRes ? "hi" : "lo"}`;
@@ -2090,14 +2141,21 @@ function overlayPath(d) {
   }
   return path;
 }
-function paintOverlays(ctx, shapes, color, scale, paintMark) {
+function parseHexRgb(hex, fallback) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m)
+    return fallback;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255];
+}
+function paintOverlays(ctx, shapes, color, scale, off, paintMark) {
   for (const s of shapes) {
     const m = s.matrix;
-    ctx.setTransform(scale * m[0], scale * m[1], scale * m[2], scale * m[3], scale * m[4], scale * m[5]);
+    ctx.setTransform(scale * m[0], scale * m[1], scale * m[2], scale * m[3], scale * m[4] + off, scale * m[5] + off);
     if (s.kind === "mark") {
       if (paintMark(s))
         continue;
-      ctx.fillStyle = color;
+      ctx.fillStyle = s.fill ?? color;
       ctx.fill(overlayPath(s.d), s.evenOdd ? "evenodd" : "nonzero");
     } else {
       const g = ctx.createLinearGradient(s.x1, s.y1, s.x2, s.y2);
@@ -2120,7 +2178,7 @@ function paintOverlays(ctx, shapes, color, scale, paintMark) {
     }
   }
 }
-function paintMaterialFrame(glRenderer, targetCanvas, material, source, wasm, frame, pixels) {
+function paintMaterialFrame(glRenderer, targetCanvas, material, source, wasm, frame, pixels, bleed = 0) {
   if (targetCanvas.width !== pixels || targetCanvas.height !== pixels) {
     targetCanvas.width = pixels;
     targetCanvas.height = pixels;
@@ -2128,15 +2186,17 @@ function paintMaterialFrame(glRenderer, targetCanvas, material, source, wasm, fr
   const ctx = targetCanvas.getContext("2d");
   if (!ctx)
     return;
-  const scale = pixels / 100;
+  const span = 100 + 2 * bleed;
+  const scale = pixels / span;
+  const off = bleed * scale;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, pixels, pixels);
-  const overlays = (shapes) => paintOverlays(ctx, shapes, frame.color, scale, (mark) => glRenderer.paintMark(ctx, mark, material, source, wasm, frame, scale));
+  const overlays = (shapes) => paintOverlays(ctx, shapes, frame.color, scale, off, (mark) => glRenderer.paintMark(ctx, mark, material, source, wasm, frame, scale));
   overlays(frame.backShapes);
   if (frame.surfaceScale > 0.001) {
     const coat = glRenderer.render(material, source, wasm, frame, scale);
     const r = frame.root;
-    ctx.setTransform(scale * r[0], scale * r[1], scale * r[2], scale * r[3], scale * r[4], scale * r[5]);
+    ctx.setTransform(scale * r[0], scale * r[1], scale * r[2], scale * r[3], scale * r[4] + off, scale * r[5] + off);
     const radius = coat.radius * frame.surfaceScale;
     ctx.drawImage(glRenderer.canvas, coat.cx - radius, coat.cy - radius, 2 * radius, 2 * radius);
   }
@@ -2146,9 +2206,7 @@ function paintMaterialFrame(glRenderer, targetCanvas, material, source, wasm, fr
 // web/mount.ts
 var fluffy = Object.freeze({ id: "fluffy" });
 var glass = Object.freeze({ id: "glass" });
-var matte = Object.freeze({ id: "matte" });
 var metal = Object.freeze({ id: "metal" });
-var soft = Object.freeze({ id: "soft" });
 var sharedRenderer = null;
 var sharedWebGL = undefined;
 function getWebGLRenderer() {
@@ -2174,6 +2232,8 @@ function avatarSilhouette(wasm, shape) {
     throw e instanceof Error ? e : new Error(String(e));
   }
 }
+var CANVAS_BLEED = 40;
+var CANVAS_SPAN = 100 + 2 * CANVAS_BLEED;
 function mountAvatar(wasm, element, initial) {
   let opts = { ...initial };
   let destroyed = false;
@@ -2196,11 +2256,19 @@ function mountAvatar(wasm, element, initial) {
     handle.setView(opts.view !== undefined, opts.view?.yaw ?? 0, opts.view?.pitch ?? 0);
     handle.setReducedMotion(resolveReduced(opts.reducedMotion));
     handle.setMaterial(materialNameOf(opts.material));
+    if (opts.interactive === false) {
+      handle.cancelReaction();
+    }
     handle.setDetail(opts.detail);
   };
   syncOptions(false);
+  let setRelative = false;
+  if (typeof window !== "undefined" && window.getComputedStyle(element).position === "static") {
+    element.style.position = "relative";
+    setRelative = true;
+  }
   const canvas = document.createElement("canvas");
-  canvas.style.cssText = "width:100%;height:100%;display:block";
+  canvas.style.cssText = `position:absolute;inset:-${CANVAS_BLEED}%;width:${CANVAS_SPAN}%;height:${CANVAS_SPAN}%;display:block;pointer-events:none`;
   element.replaceChildren(canvas);
   const applyAria = () => {
     const label = opts.label ?? opts.definition.name;
@@ -2223,6 +2291,71 @@ function mountAvatar(wasm, element, initial) {
   };
   window.addEventListener("pointermove", onPointerMove, { passive: true });
   window.addEventListener("pointerleave", onPointerLeave, { passive: true });
+  let pressDown = null;
+  let lastRub = null;
+  let rubDistance = 0;
+  let rubReversals = 0;
+  const resetRub = () => {
+    lastRub = null;
+    rubDistance = 0;
+    rubReversals = 0;
+  };
+  const onElPointerDown = (e) => {
+    resetRub();
+    if (opts.interactive === false || opts.still || e.button !== 0)
+      return;
+    pressDown = { id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now() };
+  };
+  const onElPointerUp = (e) => {
+    if (!pressDown || pressDown.id !== e.pointerId)
+      return;
+    const d = pressDown;
+    pressDown = null;
+    if (opts.interactive === false || opts.still)
+      return;
+    const dist = Math.hypot(e.clientX - d.x, e.clientY - d.y);
+    if (dist < 6 && performance.now() - d.at < 350) {
+      handle.poke(performance.now());
+    }
+  };
+  const onElPointerCancel = () => {
+    pressDown = null;
+    resetRub();
+  };
+  const onElPointerMove = (e) => {
+    if (opts.interactive === false || opts.still || e.buttons !== 0) {
+      if (e.buttons !== 0)
+        handle.cancelReaction();
+      resetRub();
+      return;
+    }
+    const now = performance.now();
+    if (lastRub && now - lastRub.at < 220) {
+      const dx = e.clientX - lastRub.x;
+      const dy = e.clientY - lastRub.y;
+      const step = Math.hypot(dx, dy);
+      rubDistance += step;
+      if (Math.abs(dx) > 2 && lastRub.dx !== 0 && Math.sign(dx) !== Math.sign(lastRub.dx)) {
+        rubReversals += 1;
+      }
+      if (rubReversals >= 1 && rubDistance > 75) {
+        handle.pet(now, Math.min(1, step / 24));
+      }
+      lastRub = { x: e.clientX, y: e.clientY, dx: Math.abs(dx) > 2 ? dx : lastRub.dx, at: now };
+    } else {
+      rubDistance = 0;
+      rubReversals = 0;
+      lastRub = { x: e.clientX, y: e.clientY, dx: 0, at: now };
+    }
+  };
+  const onElPointerLeave = () => {
+    resetRub();
+  };
+  element.addEventListener("pointerdown", onElPointerDown, { passive: true });
+  element.addEventListener("pointerup", onElPointerUp, { passive: true });
+  element.addEventListener("pointercancel", onElPointerCancel, { passive: true });
+  element.addEventListener("pointermove", onElPointerMove, { passive: true });
+  element.addEventListener("pointerleave", onElPointerLeave, { passive: true });
   let boxW = 0;
   let boxH = 0;
   let visible = true;
@@ -2253,7 +2386,8 @@ function mountAvatar(wasm, element, initial) {
     }
     const cssSize = Math.max(16, Math.round(Math.min(boxW, boxH) || 96));
     const dpr = window.devicePixelRatio || 1;
-    const pixels = Math.min(1024, Math.max(32, Math.round(cssSize * dpr)));
+    const basePixels = Math.min(1024, Math.max(32, Math.round(cssSize * dpr)));
+    const canvasPixels = Math.round(basePixels * CANVAS_SPAN / 100);
     const mat = materialNameOf(opts.material);
     const timeS = opts.still ? 0 : (now - startedAt) / 1000;
     if (opts.still && mat === "flat") {
@@ -2273,19 +2407,19 @@ function mountAvatar(wasm, element, initial) {
       tx = g[0];
       ty = g[1];
     }
-    if (mat === "flat" || mat === "soft" || opts.depth === 0) {
+    if (mat === "flat" || opts.depth === 0) {
       if (canvas.parentElement !== element)
         element.replaceChildren(canvas);
-      handle.stepAndPaintFlat(sharedRenderer, canvas, now, timeS, hasTarget, tx, ty, opts.holdGaze === true, pixels);
+      handle.stepAndPaintFlat(sharedRenderer, canvas, now, timeS, hasTarget, tx, ty, opts.holdGaze === true, canvasPixels, CANVAS_BLEED);
     } else {
       if (canvas.parentElement !== element)
         element.replaceChildren(canvas);
       const glr = getWebGLRenderer();
       if (glr) {
-        const frame = JSON.parse(handle.stepMaterialFrameJson(now, timeS, hasTarget, tx, ty, opts.holdGaze === true, pixels));
-        paintMaterialFrame(glr, canvas, mat, handle, wasm, frame, pixels);
+        const frame = JSON.parse(handle.stepMaterialFrameJson(now, timeS, hasTarget, tx, ty, opts.holdGaze === true, basePixels));
+        paintMaterialFrame(glr, canvas, mat, handle, wasm, frame, canvasPixels, CANVAS_BLEED);
       } else {
-        handle.stepAndPaintFlat(sharedRenderer, canvas, now, timeS, hasTarget, tx, ty, opts.holdGaze === true, pixels);
+        handle.stepAndPaintFlat(sharedRenderer, canvas, now, timeS, hasTarget, tx, ty, opts.holdGaze === true, canvasPixels, CANVAS_BLEED);
       }
     }
   };
@@ -2316,14 +2450,31 @@ function mountAvatar(wasm, element, initial) {
         rafId = requestAnimationFrame(loop);
       }
     },
+    poke() {
+      if (destroyed || opts.still)
+        return;
+      handle.poke(performance.now());
+    },
+    pet(strength = 0.7) {
+      if (destroyed || opts.still)
+        return;
+      handle.pet(performance.now(), strength);
+    },
     destroy() {
       destroyed = true;
       cancelAnimationFrame(rafId);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerleave", onPointerLeave);
+      element.removeEventListener("pointerdown", onElPointerDown);
+      element.removeEventListener("pointerup", onElPointerUp);
+      element.removeEventListener("pointercancel", onElPointerCancel);
+      element.removeEventListener("pointermove", onElPointerMove);
+      element.removeEventListener("pointerleave", onElPointerLeave);
       resizeObserver?.disconnect();
       intersectionObserver?.disconnect();
       handle.free();
+      if (setRelative)
+        element.style.position = "";
       element.replaceChildren();
     }
   };
@@ -2332,8 +2483,6 @@ export {
   avatarSilhouette,
   fluffy,
   glass,
-  matte,
   metal,
-  mountAvatar,
-  soft
+  mountAvatar
 };

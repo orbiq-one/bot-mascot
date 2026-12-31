@@ -236,6 +236,104 @@ export class GlassSdfData {
 if (Symbol.dispose) GlassSdfData.prototype[Symbol.dispose] = GlassSdfData.prototype.free;
 
 /**
+ * 3D volume for a custom vector mark (`?`, `zZz`, `♥`, etc.), matching native `bot-mascot-render`.
+ */
+export class MarkVolumeData {
+    static __wrap(ptr) {
+        const obj = Object.create(MarkVolumeData.prototype);
+        obj.__wbg_ptr = ptr;
+        MarkVolumeDataFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        MarkVolumeDataFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_markvolumedata_free(ptr, 0);
+    }
+    /**
+     * @param {boolean} hi_res
+     * @returns {GlassSdfData}
+     */
+    bakeGlassSdf(hi_res) {
+        const ret = wasm.markvolumedata_bakeGlassSdf(this.__wbg_ptr, hi_res);
+        return GlassSdfData.__wrap(ret);
+    }
+    /**
+     * @param {boolean} hi_res
+     * @returns {GlassSdfData}
+     */
+    bakeMetalSdf(hi_res) {
+        const ret = wasm.markvolumedata_bakeMetalSdf(this.__wbg_ptr, hi_res);
+        return GlassSdfData.__wrap(ret);
+    }
+    /**
+     * @param {number} cell
+     * @returns {FluffyMeshData}
+     */
+    buildFluffyMesh(cell) {
+        const ret = wasm.markvolumedata_buildFluffyMesh(this.__wbg_ptr, cell);
+        return FluffyMeshData.__wrap(ret);
+    }
+    /**
+     * @returns {number}
+     */
+    get cx() {
+        const ret = wasm.markvolumedata_cx(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    get cy() {
+        const ret = wasm.markvolumedata_cy(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {string}
+     */
+    get key() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.markvolumedata_key(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * @returns {string}
+     */
+    paintLayersJson() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.markvolumedata_paintLayersJson(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * @returns {number}
+     */
+    get scale() {
+        const ret = wasm.markvolumedata_scale(this.__wbg_ptr);
+        return ret;
+    }
+}
+if (Symbol.dispose) MarkVolumeData.prototype[Symbol.dispose] = MarkVolumeData.prototype.free;
+
+/**
  * Zero-JSON stateful avatar handle for fast 60+ FPS web animation.
  */
 export class WasmAvatar {
@@ -276,6 +374,9 @@ export class WasmAvatar {
         const ret = wasm.wasmavatar_buildFluffyMesh(this.__wbg_ptr, cell);
         return FluffyMeshData.__wrap(ret);
     }
+    cancelReaction() {
+        wasm.wasmavatar_cancelReaction(this.__wbg_ptr);
+    }
     /**
      * @param {string} definition_json
      * @param {number | null} [depth]
@@ -308,6 +409,19 @@ export class WasmAvatar {
         } finally {
             wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
         }
+    }
+    /**
+     * @param {number} now_ms
+     * @param {number} strength
+     */
+    pet(now_ms, strength) {
+        wasm.wasmavatar_pet(this.__wbg_ptr, now_ms, strength);
+    }
+    /**
+     * @param {number} now_ms
+     */
+    poke(now_ms) {
+        wasm.wasmavatar_poke(this.__wbg_ptr, now_ms);
     }
     /**
      * @param {number} time_s
@@ -435,10 +549,11 @@ export class WasmAvatar {
      * @param {number} target_y
      * @param {boolean} hold
      * @param {number} pixels
+     * @param {number | null} [bleed]
      */
-    stepAndPaintFlat(renderer, canvas, now_ms, time_s, has_target, target_x, target_y, hold, pixels) {
+    stepAndPaintFlat(renderer, canvas, now_ms, time_s, has_target, target_x, target_y, hold, pixels, bleed) {
         _assertClass(renderer, WasmAvatarRenderer);
-        const ret = wasm.wasmavatar_stepAndPaintFlat(this.__wbg_ptr, renderer.__wbg_ptr, canvas, now_ms, time_s, has_target, target_x, target_y, hold, pixels);
+        const ret = wasm.wasmavatar_stepAndPaintFlat(this.__wbg_ptr, renderer.__wbg_ptr, canvas, now_ms, time_s, has_target, target_x, target_y, hold, pixels, !isLikeNone(bleed), isLikeNone(bleed) ? 0 : bleed);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -453,10 +568,11 @@ export class WasmAvatar {
      * @param {number} target_y
      * @param {boolean} hold
      * @param {number} pixels
+     * @param {number | null} [bleed]
      */
-    stepAndPaintGpu(renderer, canvas, now_ms, time_s, has_target, target_x, target_y, hold, pixels) {
+    stepAndPaintGpu(renderer, canvas, now_ms, time_s, has_target, target_x, target_y, hold, pixels, bleed) {
         _assertClass(renderer, WasmAvatarRenderer);
-        const ret = wasm.wasmavatar_stepAndPaintGpu(this.__wbg_ptr, renderer.__wbg_ptr, canvas, now_ms, time_s, has_target, target_x, target_y, hold, pixels);
+        const ret = wasm.wasmavatar_stepAndPaintGpu(this.__wbg_ptr, renderer.__wbg_ptr, canvas, now_ms, time_s, has_target, target_x, target_y, hold, pixels, !isLikeNone(bleed), isLikeNone(bleed) ? 0 : bleed);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -602,6 +718,25 @@ export function avatarSilhouetteJson(shape) {
 export function buildCapsuleMesh(radius, half_height, cell) {
     const ret = wasm.buildCapsuleMesh(radius, half_height, cell);
     return FluffyMeshData.__wrap(ret);
+}
+
+/**
+ * @param {string} d
+ * @param {number} bx
+ * @param {number} by
+ * @param {number} bw
+ * @param {number} bh
+ * @returns {MarkVolumeData | undefined}
+ */
+export function buildMarkVolume(d, bx, by, bw, bh) {
+    const val2 = +bx;
+    const val3 = +by;
+    const val4 = +bw;
+    const val5 = +bh;
+    const ptr0 = passStringToWasm0(d, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.buildMarkVolume(ptr0, len0, val2, val3, val4, val5);
+    return ret === 0 ? undefined : MarkVolumeData.__wrap(ret);
 }
 
 /**
@@ -811,10 +946,6 @@ export function wasmMemoryBytes() {
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
-        __wbg___wbindgen_is_undefined_be5b34249ff1fc15: function(arg0) {
-            const ret = arg0 === undefined;
-            return ret;
-        },
         __wbg___wbindgen_memory_17a1178bc3328ea3: function() {
             const ret = wasm.memory;
             return ret;
@@ -845,21 +976,10 @@ function __wbg_get_imports() {
         __wbg_closePath_e9e11e034c5d75a3: function(arg0) {
             arg0.closePath();
         },
-        __wbg_createElement_de4a31ed2fb252be: function() { return handleError(function (arg0, arg1, arg2) {
-            const ret = arg0.createElement(getStringFromWasm0(arg1, arg2));
-            return ret;
-        }, arguments); },
         __wbg_createLinearGradient_d1048a4a2378e666: function(arg0, arg1, arg2, arg3, arg4) {
             const ret = arg0.createLinearGradient(arg1, arg2, arg3, arg4);
             return ret;
         },
-        __wbg_document_3b5c3071b43e97ee: function(arg0) {
-            const ret = arg0.document;
-            return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
-        },
-        __wbg_drawImage_47077eeae8f1a73d: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5) {
-            arg0.drawImage(arg1, arg2, arg3, arg4, arg5);
-        }, arguments); },
         __wbg_fill_0f2da6eee5a2e8d4: function(arg0, arg1) {
             arg0.fill(arg1);
         },
@@ -887,26 +1007,6 @@ function __wbg_get_imports() {
             const ret = result;
             return ret;
         },
-        __wbg_instanceof_HtmlCanvasElement_89f280683e987b9e: function(arg0) {
-            let result;
-            try {
-                result = arg0 instanceof HTMLCanvasElement;
-            } catch (_) {
-                result = false;
-            }
-            const ret = result;
-            return ret;
-        },
-        __wbg_instanceof_Window_5cf453f5639aa1a2: function(arg0) {
-            let result;
-            try {
-                result = arg0 instanceof Window;
-            } catch (_) {
-                result = false;
-            }
-            const ret = result;
-            return ret;
-        },
         __wbg_lineTo_91262b25fb37c461: function(arg0, arg1, arg2) {
             arg0.lineTo(arg1, arg2);
         },
@@ -916,13 +1016,6 @@ function __wbg_get_imports() {
         __wbg_new_with_path_string_7a9f5ad85cc85cb7: function() { return handleError(function (arg0, arg1) {
             const ret = new Path2D(getStringFromWasm0(arg0, arg1));
             return ret;
-        }, arguments); },
-        __wbg_new_with_u8_clamped_array_and_sh_e5d757b60792d996: function() { return handleError(function (arg0, arg1, arg2, arg3) {
-            const ret = new ImageData(getClampedArrayU8FromWasm0(arg0, arg1), arg2 >>> 0, arg3 >>> 0);
-            return ret;
-        }, arguments); },
-        __wbg_putImageData_4c8f5c533216d0a0: function() { return handleError(function (arg0, arg1, arg2, arg3) {
-            arg0.putImageData(arg1, arg2, arg3);
         }, arguments); },
         __wbg_setTransform_ee8f5d076fcdec0f: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
             arg0.setTransform(arg1, arg2, arg3, arg4, arg5, arg6);
@@ -947,22 +1040,6 @@ function __wbg_get_imports() {
         },
         __wbg_set_width_5f89a551b5472887: function(arg0, arg1) {
             arg0.width = arg1 >>> 0;
-        },
-        __wbg_static_accessor_GLOBAL_THIS_003ee833af9699fc: function() {
-            const ret = typeof globalThis === 'undefined' ? undefined : globalThis;
-            return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
-        },
-        __wbg_static_accessor_GLOBAL_e4293fb22cbe77da: function() {
-            const ret = typeof global === 'undefined' ? undefined : global;
-            return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
-        },
-        __wbg_static_accessor_SELF_53bb20457401453d: function() {
-            const ret = typeof self === 'undefined' ? undefined : self;
-            return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
-        },
-        __wbg_static_accessor_WINDOW_b5e0810bfecb7feb: function() {
-            const ret = typeof window === 'undefined' ? undefined : window;
-            return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
         },
         __wbg_stroke_d0000fc205da5c3e: function(arg0, arg1) {
             arg0.stroke(arg1);
@@ -998,6 +1075,9 @@ const FluffyMeshDataFinalization = (typeof FinalizationRegistry === 'undefined')
 const GlassSdfDataFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_glasssdfdata_free(ptr, 1));
+const MarkVolumeDataFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_markvolumedata_free(ptr, 1));
 const WasmAvatarFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_wasmavatar_free(ptr, 1));
@@ -1040,11 +1120,6 @@ function getArrayU32FromWasm0(ptr, len) {
 function getArrayU8FromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
-}
-
-function getClampedArrayU8FromWasm0(ptr, len) {
-    ptr = ptr >>> 0;
-    return getUint8ClampedArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
 }
 
 let cachedFloat32ArrayMemory0 = null;
@@ -1090,14 +1165,6 @@ function getUint8ArrayMemory0() {
         cachedUint8ArrayMemory0 = new Uint8Array(wasm.memory.buffer);
     }
     return cachedUint8ArrayMemory0;
-}
-
-let cachedUint8ClampedArrayMemory0 = null;
-function getUint8ClampedArrayMemory0() {
-    if (cachedUint8ClampedArrayMemory0 === null || cachedUint8ClampedArrayMemory0.byteLength === 0) {
-        cachedUint8ClampedArrayMemory0 = new Uint8ClampedArray(wasm.memory.buffer);
-    }
-    return cachedUint8ClampedArrayMemory0;
 }
 
 function handleError(f, args) {
@@ -1195,7 +1262,6 @@ function __wbg_finalize_init(instance, module) {
     cachedUint16ArrayMemory0 = null;
     cachedUint32ArrayMemory0 = null;
     cachedUint8ArrayMemory0 = null;
-    cachedUint8ClampedArrayMemory0 = null;
     wasm.__wbindgen_start();
     return wasm;
 }

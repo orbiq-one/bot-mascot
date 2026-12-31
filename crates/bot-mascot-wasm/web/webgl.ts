@@ -1,5 +1,5 @@
 /**
- * Thin WebGL2 renderer for `fluffy`, `glass`, `matte` and `metal` materials backed by Rust/WASM
+ * Thin WebGL2 renderer for `fluffy`, `glass`, and `metal` materials backed by Rust/WASM
  * geometry, 3D mesh, OKLCH dye ramp, and 3D R16F SDF baking.
  *
  * Uses a single shared offscreen WebGL2 context across all avatars on the page.
@@ -57,8 +57,24 @@ export interface MaterialEyeInfo {
   mark: EyeMarkJson;
 }
 
+export interface MarkVolumeDataHandle extends WasmMaterialSource {
+  readonly scale: number;
+  readonly cx: number;
+  readonly cy: number;
+  readonly key: string;
+  free(): void;
+}
+
 export type OverlayShapeJson =
-  | { kind: 'mark'; d: string; evenOdd: boolean; matrix: [number, number, number, number, number, number]; capsule?: [number, number] }
+  | {
+      kind: 'mark';
+      d: string;
+      evenOdd: boolean;
+      matrix: [number, number, number, number, number, number];
+      capsule?: [number, number];
+      box?: [number, number, number, number];
+      fill?: string;
+    }
   | {
       kind: 'ribbon';
       d: string;
@@ -1710,17 +1726,20 @@ interface CachedGlassGeo {
   capsule: [number, number];
 }
 
-export type GpuMaterial = 'fluffy' | 'glass' | 'matte' | 'metal';
+export type GpuMaterial = 'fluffy' | 'glass' | 'metal';
 
 /** What the GPU materials need from the WASM module besides an avatar. */
 export interface MaterialBindings {
   dyeRampRgba(colorHex: string): Uint8Array;
   buildCapsuleMesh(radius: number, halfHeight: number, cell: number): FluffyMeshDataHandle;
+  buildMarkVolume?(d: string, bx: number, by: number, bw: number, bh: number): MarkVolumeDataHandle | undefined;
 }
 
-/** A state mark drawn once in its material; `radius` is half its side for a mark 1 unit wide. */
+/** A state mark drawn once in its material. */
 interface MarkSprite {
   canvas: HTMLCanvasElement;
+  dx: number;
+  dy: number;
   radius: number;
 }
 
@@ -2145,12 +2164,65 @@ export class SharedWebGLRenderer {
     canvas.height = coat.pixels;
     canvas.getContext('2d')?.drawImage(this.canvas, 0, 0);
     if (this.marks.size >= MAX_MARKS) this.marks.clear();
-    const sprite = { canvas, radius: coat.radius / (2 * MARK_RADIUS) };
+    const sprite = { canvas, dx: 0, dy: 0, radius: coat.radius / (2 * MARK_RADIUS) };
     this.marks.set(key, sprite);
     return sprite;
   }
 
-  /** Paint a mark under the context's transform; false when it isn't a dot or bar. */
+  private outlineMarkSprite(
+    material: GpuMaterial,
+    wasm: MaterialBindings,
+    body: MaterialFramePayload,
+    d: string,
+    box: [number, number, number, number],
+    scale: number,
+  ): MarkSprite | null {
+    if (!wasm.buildMarkVolume) return null;
+    const [bx, by, bw, bh] = box;
+    const densityBucket = Math.min(8, Math.max(0.5, 2 ** Math.ceil(Math.log2(1.12 * scale))));
+    const key = `outline|${material}|${body.color}|${d}|${densityBucket}`;
+    const hit = this.marks.get(key);
+    if (hit) return hit;
+
+    const vol = wasm.buildMarkVolume(d, bx, by, bw, bh);
+    if (!vol) return null;
+    try {
+      const mScale = vol.scale;
+      const density = Math.min(8, Math.max(0.5, 2 ** Math.ceil(Math.log2((1.12 * scale) / mScale))));
+      const coat = this.render(
+        material,
+        vol,
+        wasm,
+        {
+          ...body,
+          shapeKey: vol.key,
+          ink: body.color,
+          inkRgb: body.colorRgb,
+          view: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+          eyes: [],
+          paintKey: undefined,
+          mouth: undefined,
+          capsule: undefined,
+        },
+        density,
+      );
+      const canvas = document.createElement('canvas');
+      canvas.width = coat.pixels;
+      canvas.height = coat.pixels;
+      canvas.getContext('2d')?.drawImage(this.canvas, 0, 0);
+      if (this.marks.size >= MAX_MARKS) this.marks.clear();
+      const r = coat.radius / mScale;
+      const dx = vol.cx + (coat.cx - 50) / mScale - r;
+      const dy = vol.cy + (coat.cy - 50) / mScale - r;
+      const sprite: MarkSprite = { canvas, dx, dy, radius: r };
+      this.marks.set(key, sprite);
+      return sprite;
+    } finally {
+      vol.free();
+    }
+  }
+
+  /** Paint a mark under the context's transform in the active 3D GPU material. */
   paintMark(
     ctx: CanvasRenderingContext2D,
     mark: Extract<OverlayShapeJson, { kind: 'mark' }>,
@@ -2160,11 +2232,20 @@ export class SharedWebGLRenderer {
     body: MaterialFramePayload,
     scale: number,
   ): boolean {
-    if (!mark.capsule) return false;
-    const sprite = this.markSprite(material, source, wasm, body, mark.capsule, scale);
-    const r = sprite.radius * mark.capsule[0];
-    ctx.drawImage(sprite.canvas, -r, -r, 2 * r, 2 * r);
-    return true;
+    const tinted = mark.fill ? { ...body, color: mark.fill, colorRgb: parseHexRgb(mark.fill, body.colorRgb) } : body;
+    if (mark.capsule) {
+      const sprite = this.markSprite(material, source, wasm, tinted, mark.capsule, scale);
+      const r = sprite.radius * mark.capsule[0];
+      ctx.drawImage(sprite.canvas, -r, -r, 2 * r, 2 * r);
+      return true;
+    }
+    if (mark.box) {
+      const sprite = this.outlineMarkSprite(material, wasm, tinted, mark.d, mark.box, scale);
+      if (!sprite) return false;
+      ctx.drawImage(sprite.canvas, sprite.dx, sprite.dy, 2 * sprite.radius, 2 * sprite.radius);
+      return true;
+    }
+    return false;
   }
 
   private ensureGlassGeo(source: WasmMaterialSource, shapeKey: string, hiRes: boolean, metal = false): CachedGlassGeo {
@@ -2445,19 +2526,27 @@ function overlayPath(d: string): Path2D {
   return path;
 }
 
+function parseHexRgb(hex: string, fallback: [number, number, number]): [number, number, number] {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return fallback;
+  const n = parseInt(m[1], 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
 function paintOverlays(
   ctx: CanvasRenderingContext2D,
   shapes: OverlayShapeJson[],
   color: string,
   scale: number,
+  off: number,
   paintMark: (mark: Extract<OverlayShapeJson, { kind: 'mark' }>) => boolean,
 ): void {
   for (const s of shapes) {
     const m = s.matrix;
-    ctx.setTransform(scale * m[0], scale * m[1], scale * m[2], scale * m[3], scale * m[4], scale * m[5]);
+    ctx.setTransform(scale * m[0], scale * m[1], scale * m[2], scale * m[3], scale * m[4] + off, scale * m[5] + off);
     if (s.kind === 'mark') {
       if (paintMark(s)) continue;
-      ctx.fillStyle = color;
+      ctx.fillStyle = s.fill ?? color;
       ctx.fill(overlayPath(s.d), s.evenOdd ? 'evenodd' : 'nonzero');
     } else {
       const g = ctx.createLinearGradient(s.x1, s.y1, s.x2, s.y2);
@@ -2490,6 +2579,7 @@ export function paintMaterialFrame(
   wasm: MaterialBindings,
   frame: MaterialFramePayload,
   pixels: number,
+  bleed = 0,
 ): void {
   if (targetCanvas.width !== pixels || targetCanvas.height !== pixels) {
     targetCanvas.width = pixels;
@@ -2498,11 +2588,13 @@ export function paintMaterialFrame(
   const ctx = targetCanvas.getContext('2d');
   if (!ctx) return;
 
-  const scale = pixels / 100;
+  const span = 100 + 2 * bleed;
+  const scale = pixels / span;
+  const off = bleed * scale;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, pixels, pixels);
   const overlays = (shapes: OverlayShapeJson[]) =>
-    paintOverlays(ctx, shapes, frame.color, scale, (mark) =>
+    paintOverlays(ctx, shapes, frame.color, scale, off, (mark) =>
       glRenderer.paintMark(ctx, mark, material, source, wasm, frame, scale),
     );
 
@@ -2514,7 +2606,7 @@ export function paintMaterialFrame(
   if (frame.surfaceScale > 0.001) {
     const coat = glRenderer.render(material, source, wasm, frame, scale);
     const r = frame.root;
-    ctx.setTransform(scale * r[0], scale * r[1], scale * r[2], scale * r[3], scale * r[4], scale * r[5]);
+    ctx.setTransform(scale * r[0], scale * r[1], scale * r[2], scale * r[3], scale * r[4] + off, scale * r[5] + off);
     const radius = coat.radius * frame.surfaceScale;
     ctx.drawImage(glRenderer.canvas, coat.cx - radius, coat.cy - radius, 2 * radius, 2 * radius);
   }

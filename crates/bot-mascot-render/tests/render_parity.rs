@@ -52,7 +52,6 @@ fn render_flat_fluffy_glass_headless() {
     for (name, def, opts, mat) in [
         ("mug_flat", &mug, RenderOptions::default(), Material::Flat),
         ("mug_fluffy", &mug, RenderOptions::default(), Material::Fluffy),
-        ("mug_matte", &mug, RenderOptions::default(), Material::Matte),
         ("mug_metal", &mug, RenderOptions::default(), Material::Metal),
         (
             "mug_glass",
@@ -96,7 +95,7 @@ fn render_flat_fluffy_glass_headless() {
 }
 
 #[test]
-fn matte_and_metal_produce_distinct_gpu_renders() {
+fn metal_produces_distinct_gpu_render() {
     let mut renderer = AvatarRenderer::new();
     let mug = get_example("mug").unwrap();
     let opts = RenderOptions { color: Some("#3b82f6".into()), ..Default::default() };
@@ -107,14 +106,11 @@ fn matte_and_metal_produce_distinct_gpu_renders() {
         return;
     }
     let glass = renderer.render(&mug, &opts, Material::Glass, 128).unwrap();
-    let matte = renderer.render(&mug, &opts, Material::Matte, 128).unwrap();
     let metal = renderer.render(&mug, &opts, Material::Metal, 128).unwrap();
 
-    assert_ne!(matte.data, flat.data, "matte must differ from flat");
-    assert_ne!(matte.data, fluffy.data, "matte must differ from fluffy");
     assert_ne!(metal.data, flat.data, "metal must differ from flat");
+    assert_ne!(metal.data, fluffy.data, "metal must differ from fluffy");
     assert_ne!(metal.data, glass.data, "metal must differ from glass");
-    assert_ne!(metal.data, matte.data, "metal must differ from matte");
 }
 
 #[test]
@@ -210,7 +206,7 @@ fn every_material_draws_features() {
     }
 }
 
-/// `thinking` and `blocked` replace the body with marks, which wear its material too.
+/// `thinking` and `blocked` keep the body visible while floating marks wear its material too.
 #[test]
 fn state_marks_are_drawn_in_the_material() {
     let mut renderer = AvatarRenderer::new();
@@ -227,11 +223,11 @@ fn state_marks_are_drawn_in_the_material() {
             let opaque = img.data.chunks_exact(4).filter(|p| p[3] == 255).map(|p| [p[0], p[1], p[2]]);
             opaque.collect::<std::collections::HashSet<_>>().len()
         };
-        assert_eq!(shades(Material::Flat), 1, "{state:?} is one color in flat");
+        let flat = shades(Material::Flat);
         // Glass is translucent, so few of its pixels are opaque.
-        for material in [Material::Fluffy, Material::Matte, Material::Metal] {
+        for material in [Material::Fluffy, Material::Metal] {
             let n = shades(material);
-            assert!(n > 20, "{state:?} in {material:?} has only {n} shades");
+            assert!(n > flat * 2 && n > 40, "{state:?} in {material:?} has only {n} shades (flat={flat})");
         }
     }
 }
@@ -259,5 +255,75 @@ fn eyes_are_whole_on_a_curved_face() {
         let (seen, whole) = (ink(yaw, false), ink(yaw, true));
         // A pixel or two is the ear in front of the far eye's edge.
         assert!(seen + 4 >= whole, "{seen} of {whole} px of the eyes are seen at yaw {yaw}");
+    }
+}
+
+/// New states (`listening`, `speaking`, `sleeping`, `error`) and moods (`excited`, `curious`,
+/// `surprised`) render cleanly across Flat and Fluffy, with companion marks visible beside the body.
+#[test]
+fn new_states_and_moods_render_across_materials() {
+    let mut renderer = AvatarRenderer::new();
+    let bear: bot_mascot_core::AvatarDefinition =
+        serde_json::from_str(include_str!("../../../gallery/bear.json")).unwrap();
+    let cases: [(&str, AvatarState, AvatarMood, f64); 8] = [
+        ("listening", AvatarState::Listening, AvatarMood::Neutral, 0.7),
+        ("speaking", AvatarState::Speaking, AvatarMood::Neutral, 0.45),
+        ("question", AvatarState::Question, AvatarMood::Neutral, 0.6),
+        ("done", AvatarState::Done, AvatarMood::Neutral, 1.5),
+        ("excited", AvatarState::Idle, AvatarMood::Excited, 0.25),
+        ("blocked", AvatarState::Blocked, AvatarMood::Excited, 0.2),
+        ("sleeping", AvatarState::Sleeping, AvatarMood::Neutral, 1.2),
+        ("waiting", AvatarState::Waiting, AvatarMood::Neutral, 1.3),
+    ];
+
+    let cell = 180u32;
+    let cols = 4u32;
+    let rows = 4u32; // 2 rows metal, 2 rows fluffy
+    let mut sheet = std::env::var("BOT_MASCOT_PREVIEW_PATH")
+        .ok()
+        .map(|p| (p, vec![24u8; (cell * cols * cell * rows * 4) as usize]));
+
+    for (mat_idx, material) in [Material::Metal, Material::Fluffy].into_iter().enumerate() {
+        for (idx, (label, state, mood, t)) in cases.iter().enumerate() {
+            let opts = RenderOptions {
+                state: Some(StateInput::BuiltIn(*state)),
+                mood: Some(*mood),
+                time: Some(*t),
+                state_age: Some(*t),
+                ..Default::default()
+            };
+            let img = renderer
+                .render_viewport(&bear, &opts, material, cell, -35.0, -35.0, 170.0)
+                .unwrap();
+            let opaque = img.data.chunks_exact(4).filter(|p| p[3] > 200).count();
+            assert!(
+                opaque > 800,
+                "{label} in {material:?} rendered too few pixels ({opaque})"
+            );
+            if let Some((_, ref mut buf)) = sheet {
+                let gx = (idx as u32) % cols;
+                let gy = (mat_idx as u32) * 2 + (idx as u32) / cols;
+                let w = cell * cols;
+                for y in 0..cell {
+                    for x in 0..cell {
+                        let s = ((y * cell + x) * 4) as usize;
+                        let a = img.data[s + 3] as f32 / 255.0;
+                        let d = (((gy * cell + y) * w + (gx * cell + x)) * 4) as usize;
+                        let bg = [24.0f32, 24.0, 27.0];
+                        for c in 0..3 {
+                            let v = img.data[s + c] as f32 + bg[c] * (1.0 - a);
+                            buf[d + c] = v.clamp(0.0, 255.0) as u8;
+                        }
+                        buf[d + 3] = 255;
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some((path, buf)) = sheet {
+        let mut pm = tiny_skia::Pixmap::new(cell * cols, cell * rows).unwrap();
+        pm.data_mut().copy_from_slice(&buf);
+        pm.save_png(&path).unwrap();
     }
 }

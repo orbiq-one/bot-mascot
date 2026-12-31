@@ -136,11 +136,123 @@ fn slit(e: EyeSpot) -> Vec<Point> {
         .collect()
 }
 
+/// Big wide round eye for `surprised` / `curious` / `listening`.
+fn wide(e: EyeSpot) -> Vec<Point> {
+    let w = (e.w * 1.65).max(e.h * 0.72);
+    let h = (e.h * 1.06 * (e.open / e.h).clamp(0.22, 1.0)).max(w * 0.35);
+    pill(e.x, e.y + e.shift * 0.5, w, h)
+}
+
+/// Soft downward-curved closed lash (`u u`) for `sleeping`.
+fn sleep_arc(e: EyeSpot) -> Vec<Point> {
+    let hw = e.w * HAPPY_ARC_HALF_WIDTH;
+    let top = e.y - e.h * 0.06;
+    let dip = e.y + e.h * 0.34;
+    let r = (e.w * HAPPY_ARC_STROKE * 0.92) / 2.0;
+    let at = |s: f64| -> (Point, Point) {
+        let m = 1.0 - s;
+        let x = e.x + hw * (2.0 * s - 1.0);
+        let y = (m * m + s * s) * top + 2.0 * m * s * dip;
+        let tx = 2.0 * hw;
+        let ty = 2.0 * (2.0 * s - 1.0) * (top - dip);
+        let len = tx.hypot(ty);
+        ([x, y], [ty / len, -tx / len])
+    };
+    let edge = |from: f64, to: f64, side: f64| -> Vec<Point> {
+        (0..=8)
+            .map(|i| {
+                let (p, n) = at(from + ((to - from) * i as f64) / 8.0);
+                [p[0] + n[0] * r * side, p[1] + n[1] * r * side]
+            })
+            .collect()
+    };
+    let end = |s: f64| -> Vec<Point> {
+        let (p, n) = at(s);
+        let up = n[1].atan2(n[0]);
+        if s == 1.0 {
+            sweep(p[0], p[1], r, up, up + std::f64::consts::PI, 8)
+        } else {
+            sweep(
+                p[0],
+                p[1],
+                r,
+                up + std::f64::consts::PI,
+                up + std::f64::consts::TAU,
+                8,
+            )
+        }
+    };
+    let mut pts = edge(0.5, 1.0, 1.0);
+    pts.extend(end(1.0));
+    pts.extend(edge(1.0, 0.0, -1.0));
+    pts.extend(end(0.0));
+    pts.extend(edge(0.0, 0.5, 1.0));
+    pts
+}
+
+/// Chunky rounded X-eye (`x x`) for `error`.
+fn cross(e: EyeSpot) -> Vec<Point> {
+    let arm = (e.h * 0.48).max(e.w * 1.15);
+    let half_t = (e.w * 0.28).max(0.8);
+    let inner = half_t * std::f64::consts::SQRT_2;
+    let tip = (arm - half_t).max(inner * 0.6);
+    let mut pts = Vec::with_capacity(40);
+    // Start at top notch (0, -inner) and walk clockwise around the 4 arms.
+    let angles = [
+        -std::f64::consts::FRAC_PI_4,
+        std::f64::consts::FRAC_PI_4,
+        3.0 * std::f64::consts::FRAC_PI_4,
+        -3.0 * std::f64::consts::FRAC_PI_4,
+    ];
+    let notches: [Point; 4] = [
+        [0.0, -inner],
+        [inner, 0.0],
+        [0.0, inner],
+        [-inner, 0.0],
+    ];
+    for (idx, &ang) in angles.iter().enumerate() {
+        let notch = notches[idx];
+        pts.push([e.x + notch[0], e.y + notch[1]]);
+        let cx = e.x + ang.cos() * tip;
+        let cy = e.y + ang.sin() * tip;
+        let cap = sweep(
+            cx,
+            cy,
+            half_t,
+            ang - std::f64::consts::FRAC_PI_2,
+            ang + std::f64::consts::FRAC_PI_2,
+            5,
+        );
+        pts.extend(cap);
+    }
+    pts
+}
+
+/// Compact, plump 4-point diamond sparkle (`✦`) for `excited`.
+fn star(e: EyeSpot) -> Vec<Point> {
+    let rx = (e.w * 1.08).max(e.h * 0.40);
+    let ry = (e.h * 0.56).max(e.w * 1.15) * (e.open / e.h).clamp(0.32, 1.0);
+    let inner = 0.56;
+    (0..STEPS)
+        .map(|i| {
+            let theta = -std::f64::consts::FRAC_PI_2 + (std::f64::consts::TAU * i as f64) / STEPS as f64;
+            let k = (1.0 + (4.0 * theta).cos()) * 0.5;
+            let r = inner + (1.0 - inner) * k;
+            [e.x + theta.cos() * rx * r, e.y + theta.sin() * ry * r]
+        })
+        .collect()
+}
+
 pub fn plain_look(look: EyeLook) -> Option<PlainLook> {
-    if look.arc >= 1.0 {
+    let others = look.slit.max(0.0)
+        + look.wide.max(0.0)
+        + look.sleep.max(0.0)
+        + look.cross.max(0.0)
+        + look.star.max(0.0);
+    if look.arc >= 1.0 && others <= 0.0 {
         return Some(PlainLook::Arc);
     }
-    if look.arc <= 0.0 && look.slit <= 0.0 {
+    if look.arc <= 0.0 && others <= 0.0 {
         Some(PlainLook::Pill)
     } else {
         None
@@ -148,22 +260,54 @@ pub fn plain_look(look: EyeLook) -> Option<PlainLook> {
 }
 
 pub fn eye_outline(look: EyeLook, e: EyeSpot) -> Vec<Point> {
-    let a = look.arc.clamp(0.0, 1.0);
-    let s = look.slit.clamp(0.0, 1.0 - a);
-    let shapes: [(f64, Vec<Point>); 3] = [
-        (1.0 - a - s, pill(e.x, e.y + e.shift, e.w, e.open)),
-        (a, arc(e)),
-        (s, slit(e)),
-    ];
+    let mut w_arc = look.arc.max(0.0);
+    let mut w_slit = look.slit.max(0.0);
+    let mut w_wide = look.wide.max(0.0);
+    let mut w_sleep = look.sleep.max(0.0);
+    let mut w_cross = look.cross.max(0.0);
+    let mut w_star = look.star.max(0.0);
+    let sum = w_arc + w_slit + w_wide + w_sleep + w_cross + w_star;
+    if sum > 1.0 {
+        let inv = 1.0 / sum;
+        w_arc *= inv;
+        w_slit *= inv;
+        w_wide *= inv;
+        w_sleep *= inv;
+        w_cross *= inv;
+        w_star *= inv;
+    }
+    let w_pill = (1.0 - (w_arc + w_slit + w_wide + w_sleep + w_cross + w_star)).max(0.0);
+
     let mut out = vec![[0.0, 0.0]; STEPS];
-    for (weight, shape) in shapes {
-        if weight <= 0.0 {
-            continue;
+    let mut add = |weight: f64, shape: Vec<Point>| {
+        if weight <= 1e-6 {
+            return;
         }
         for (i, [x, y]) in resample(&shape, STEPS).into_iter().enumerate() {
             out[i][0] += x * weight;
             out[i][1] += y * weight;
         }
+    };
+    if w_pill > 1e-6 {
+        add(w_pill, pill(e.x, e.y + e.shift, e.w, e.open));
+    }
+    if w_arc > 1e-6 {
+        add(w_arc, arc(e));
+    }
+    if w_slit > 1e-6 {
+        add(w_slit, slit(e));
+    }
+    if w_wide > 1e-6 {
+        add(w_wide, wide(e));
+    }
+    if w_sleep > 1e-6 {
+        add(w_sleep, sleep_arc(e));
+    }
+    if w_cross > 1e-6 {
+        add(w_cross, cross(e));
+    }
+    if w_star > 1e-6 {
+        add(w_star, star(e));
     }
     out
 }

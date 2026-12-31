@@ -16,6 +16,7 @@ struct Avatar {
     color: Option<String>,
     size: u32,
     detail: AvatarDetail,
+    bleed: f64,
 }
 
 #[derive(Deserialize)]
@@ -29,6 +30,8 @@ struct Options {
     size: u32,
     #[serde(default)]
     detail: AvatarDetail,
+    #[serde(default)]
+    bleed: f64,
 }
 
 #[derive(Deserialize)]
@@ -189,6 +192,9 @@ unsafe extern "C" fn mascot_v1_new(json: *const u8, len: usize, error: &mut [u8;
         if !(1..=4096).contains(&opts.size) {
             return Err("size must be 1..4096".into());
         }
+        if !opts.bleed.is_finite() || !(0.0..=100.0).contains(&opts.bleed) {
+            return Err("bleed must be 0..100".into());
+        }
         let shape = match &opts.definition {
             Some(json) => validate_avatar_value(json)
                 .ok_value()
@@ -204,6 +210,7 @@ unsafe extern "C" fn mascot_v1_new(json: *const u8, len: usize, error: &mut [u8;
             color: opts.color,
             size: opts.size,
             detail: opts.detail,
+            bleed: opts.bleed,
         };
         Ok(Box::into_raw(Box::new(avatar)) as usize)
     })
@@ -235,8 +242,18 @@ unsafe extern "C" fn mascot_v1_render(
             ..Default::default()
         };
         let out = unsafe { std::slice::from_raw_parts_mut(out, capacity) };
-        a.renderer
-            .render_prepared_into(&a.prepared, &opts, a.material, a.size, out)?;
+        let origin = -a.bleed;
+        let span = 100.0 + 2.0 * a.bleed;
+        a.renderer.render_prepared_viewport_into(
+            &a.prepared,
+            &opts,
+            a.material,
+            a.size,
+            origin,
+            origin,
+            span,
+            out,
+        )?;
         Ok(1)
     })
 }
@@ -486,5 +503,50 @@ mod tests {
             reduced_first == reduced_later,
             "reduced frames should stay still"
         );
+    }
+
+    #[test]
+    fn bleed_renders_overscan_without_clipping_and_rejects_out_of_range() {
+        for bad in [-1.0, 101.0] {
+            let options = serde_json::json!({
+                "shape": "mug", "material": "flat", "size": 96, "bleed": bad
+            })
+            .to_string();
+            let mut error = [0; 512];
+            let handle = unsafe { mascot_v1_new(options.as_ptr(), options.len(), &mut error) };
+            assert_eq!(handle, 0);
+            assert!(String::from_utf8_lossy(&error).contains("bleed must be 0..100"));
+        }
+
+        let options = br#"{"shape":"mug","material":"flat","size":180,"bleed":40}"#;
+        let mut error = [0; 512];
+        let handle = unsafe { mascot_v1_new(options.as_ptr(), options.len(), &mut error) };
+        assert_ne!(handle, 0, "{}", String::from_utf8_lossy(&error));
+        let frame = br#"{"state":"done","mood":"neutral","time":1.2,"state_age":1.2}"#;
+        let mut pixels = vec![0; 180 * 180 * 4];
+        let ok = unsafe {
+            let res = mascot_v1_render(
+                handle,
+                frame.as_ptr(),
+                frame.len(),
+                pixels.as_mut_ptr(),
+                pixels.len(),
+                &mut error,
+            );
+            mascot_v1_close(handle);
+            res
+        };
+        assert_eq!(ok, 1, "{}", String::from_utf8_lossy(&error));
+        let alpha = |x: usize, y: usize| pixels[(y * 180 + x) * 4 + 3];
+        // Outer border stays transparent (ribbons are not clipped at the edge).
+        assert_eq!(alpha(0, 0), 0);
+        assert_eq!(alpha(179, 179), 0);
+        // Body center at viewBox (50, 50) maps to pixel (90, 90) with bleed=40, size=180.
+        assert_eq!(alpha(90, 90), 255);
+        // At least one ribbon pixel renders in the overscan band outside 0..100 (pixels < 40 or >= 140).
+        let has_overscan = (0..180).any(|y| {
+            (0..180).any(|x| (x < 40 || x >= 140 || y < 40 || y >= 140) && alpha(x, y) > 0)
+        });
+        assert!(has_overscan, "expected done ribbons to draw into the bleed region");
     }
 }

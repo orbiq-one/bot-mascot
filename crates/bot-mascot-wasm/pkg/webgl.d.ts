@@ -1,5 +1,5 @@
 /**
- * Thin WebGL2 renderer for `fluffy`, `glass`, `matte` and `metal` materials backed by Rust/WASM
+ * Thin WebGL2 renderer for `fluffy`, `glass`, and `metal` materials backed by Rust/WASM
  * geometry, 3D mesh, OKLCH dye ramp, and 3D R16F SDF baking.
  *
  * Uses a single shared offscreen WebGL2 context across all avatars on the page.
@@ -63,12 +63,21 @@ export interface MaterialEyeInfo {
     dy: number;
     mark: EyeMarkJson;
 }
+export interface MarkVolumeDataHandle extends WasmMaterialSource {
+    readonly scale: number;
+    readonly cx: number;
+    readonly cy: number;
+    readonly key: string;
+    free(): void;
+}
 export type OverlayShapeJson = {
     kind: 'mark';
     d: string;
     evenOdd: boolean;
     matrix: [number, number, number, number, number, number];
     capsule?: [number, number];
+    box?: [number, number, number, number];
+    fill?: string;
 } | {
     kind: 'ribbon';
     d: string;
@@ -109,11 +118,12 @@ export interface WasmMaterialSource {
     /** The drawing behind the last frame's `paintKey`: `[side, color, path][]`, bottom first; side 0 is the front. */
     paintLayersJson(): string;
 }
-export type GpuMaterial = 'fluffy' | 'glass' | 'matte' | 'metal';
+export type GpuMaterial = 'fluffy' | 'glass' | 'metal';
 /** What the GPU materials need from the WASM module besides an avatar. */
 export interface MaterialBindings {
     dyeRampRgba(colorHex: string): Uint8Array;
     buildCapsuleMesh(radius: number, halfHeight: number, cell: number): FluffyMeshDataHandle;
+    buildMarkVolume?(d: string, bx: number, by: number, bw: number, bh: number): MarkVolumeDataHandle | undefined;
 }
 export declare class SharedWebGLRenderer {
     readonly canvas: HTMLCanvasElement;
@@ -158,7 +168,8 @@ export declare class SharedWebGLRenderer {
     };
     /** A dot or bar in the avatar's material. Marks face front, so one drawing serves every frame. */
     private markSprite;
-    /** Paint a mark under the context's transform; false when it isn't a dot or bar. */
+    private outlineMarkSprite;
+    /** Paint a mark under the context's transform in the active 3D GPU material. */
     paintMark(ctx: CanvasRenderingContext2D, mark: Extract<OverlayShapeJson, {
         kind: 'mark';
     }>, material: GpuMaterial, source: WasmMaterialSource, wasm: MaterialBindings, body: MaterialFramePayload, scale: number): boolean;
@@ -168,4 +179,4 @@ export declare class SharedWebGLRenderer {
     private renderMetal;
 }
 /** Draw a frame in a GPU material: the body, and whatever goes behind and in front of it. */
-export declare function paintMaterialFrame(glRenderer: SharedWebGLRenderer, targetCanvas: HTMLCanvasElement, material: GpuMaterial, source: WasmMaterialSource, wasm: MaterialBindings, frame: MaterialFramePayload, pixels: number): void;
+export declare function paintMaterialFrame(glRenderer: SharedWebGLRenderer, targetCanvas: HTMLCanvasElement, material: GpuMaterial, source: WasmMaterialSource, wasm: MaterialBindings, frame: MaterialFramePayload, pixels: number, bleed?: number): void;

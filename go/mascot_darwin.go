@@ -21,26 +21,33 @@ const (
 	Flat   Material = "flat"
 	Fluffy Material = "fluffy"
 	Glass  Material = "glass"
-	Matte  Material = "matte"
 	Metal  Material = "metal"
 )
 
 type State string
 
 const (
-	Idle     State = "idle"
-	Thinking State = "thinking"
-	Working  State = "working"
-	Waiting  State = "waiting"
-	Blocked  State = "blocked"
-	Done     State = "done"
+	Idle      State = "idle"
+	Listening State = "listening"
+	Thinking  State = "thinking"
+	Working   State = "working"
+	Speaking  State = "speaking"
+	Waiting   State = "waiting"
+	Question  State = "question"
+	Blocked   State = "blocked"
+	Error     State = "error"
+	Sleeping  State = "sleeping"
+	Done      State = "done"
 )
 
 type Mood string
 
 const (
-	Neutral Mood = "neutral"
-	Happy   Mood = "happy"
+	Neutral   Mood = "neutral"
+	Happy     Mood = "happy"
+	Excited   Mood = "excited"
+	Curious   Mood = "curious"
+	Surprised Mood = "surprised"
 )
 
 // Detail selects how much of a version 2 definition is drawn.
@@ -63,6 +70,10 @@ type Options struct {
 	Color      string          `json:"color,omitempty"`
 	Size       int             `json:"size"`
 	Detail     Detail          `json:"detail,omitempty"`
+	// Bleed adds transparent overscan (0..100 viewBox units) on each side of
+	// the 0..100 viewBox so orbiting ribbons, bounce, marks, and fluffy fur
+	// do not clip at the sprite edges. 40 gives full room for all animations.
+	Bleed float64 `json:"bleed,omitempty"`
 }
 
 type gaze struct {

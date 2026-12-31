@@ -65,6 +65,17 @@ import Testing
     #expect(image.width == 64)
 }
 
+@Test func rendersWithBleedOverscan() async throws {
+    let renderer = AvatarRenderer()
+    let options = AvatarOptions(source: .shape("mug"), material: .flat, color: "#ff6a1a", size: 180, bleed: 40)
+    let image = try await renderer.render(options, state: .idle, mood: .neutral, reducedMotion: true)
+    #expect(image.width == 180)
+    #expect(image.height == 180)
+    let pixels = try framePixels(image)
+    #expect(pixels[3] == 0)
+    #expect(pixels[(90 * 180 + 90) * 4 + 3] == 255)
+}
+
 private let customDefinition = """
     {"version":1,"id":"custom","name":"Nimbus",
     "body":{"path":"M20 60 Q5 30 35 25 Q50 8 70 25 Q94 25 90 60 Q85 90 50 85 Q15 90 20 60 Z"},

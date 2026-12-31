@@ -25,7 +25,10 @@ pub use color::{auto_eye_color, contrast, luminance, mix, oklch, parse_hex, shad
 pub use examples::{examples, get_example};
 pub use features::{MouthShape, SurfacePaint};
 pub use follow::{follow_gaze, follow_step, pointer_gaze, FollowState, Rect, REST};
-pub use marks::{bang_mark, dots_mark, AvatarMark, MarkContext, MarkPart, PoseMark};
+pub use marks::{
+    bang_mark, clock_mark, done_mark, dots_mark, heart_mark, question_mark, sleep_mark,
+    sparkle_mark, speak_mark, wave_mark, AvatarMark, MarkContext, MarkPart, PoseMark,
+};
 pub use mood::{mood_progress, settle_mood, MOOD_MS};
 pub use motion::{
     blend_poses, compute_pose, hash_string, noise, resolve_look, AvatarStateDefinition, EyeLook,
@@ -41,8 +44,8 @@ pub use silhouette::Silhouette;
 pub use types::{
     AvatarBody, AvatarDefinition, AvatarDetail, AvatarDetails, AvatarEyes, AvatarFeature,
     AvatarMood, AvatarMouth, AvatarMotion, AvatarMotionBlend,
-    AvatarState, BlendFrom, Box2D, GazeTarget, MoodState, RenderOptions, StateInput,
-    ValidationResult, ViewRotation,
+    AvatarState, BlendFrom, Box2D, GazeTarget, MoodState, ReactionInput, ReactionKind,
+    RenderOptions, StateInput, ValidationResult, ViewRotation,
 };
 pub use validate::{validate_avatar, validate_avatar_value};
 pub use volume::{build_volume, face_room, EyePlane, FaceRoom, PartKind, SliceAxis, Volume, VolumePart, VolumeSlice};

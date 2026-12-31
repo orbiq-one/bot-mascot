@@ -555,9 +555,19 @@ pub fn mark_parts(
 
 pub fn body_scale(marks: &[PoseMark]) -> f64 {
     let left = |weight: f64| 1.0 - smooth(weight.clamp(0.0, 1.0) / 0.55);
-    let total: f64 = marks.iter().map(|m| m.weight).sum();
+    let total: f64 = marks
+        .iter()
+        .filter(|m| m.mark.replaces_body())
+        .map(|m| m.weight)
+        .sum();
+    if total <= 0.0 {
+        return 1.0;
+    }
     let scale = left(total);
-    if marks.iter().any(|m| grown(m.weight) > 0.0) {
+    if marks
+        .iter()
+        .any(|m| m.mark.replaces_body() && grown(m.weight) > 0.0)
+    {
         scale
     } else {
         scale.max(left(MARK_FROM))

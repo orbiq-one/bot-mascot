@@ -8,7 +8,8 @@ use crate::color::{
 use crate::effects::{body_scale, mark_parts, ribbon_pieces, ribbon_reach, rim_of, Rim};
 use crate::eyes::{eye_path, plain_look, EyeSpot, PlainLook};
 use crate::features::{
-    build_features, build_mouth, mouth_outline, mouth_shape, palette_fill, Fill, MouthShape, Piece, Skin, SurfacePaint,
+    build_features, build_mouth, mouth_outline, mouth_shape_expressive, palette_fill, Fill,
+    MouthShape, Piece, Skin, SurfacePaint,
 };
 use crate::motion::{compute_pose, hash_string, noise, EyeLook, Pose, PoseInput};
 use crate::path::{Bounds, Point};
@@ -130,6 +131,8 @@ pub struct FramePath {
     pub box_: Box2D,
     #[serde(default, skip_serializing_if = "is_false")]
     pub round: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
 }
 
 fn is_false(v: &bool) -> bool {
@@ -148,9 +151,9 @@ pub struct FrameSurface {
     pub view: ViewBasis,
     pub scale: f64,
     pub eyes: Vec<SurfaceEye>,
-    /// The mouth's look `[arc, slit]`; none when features and mouth are not drawn.
+    /// The mouth's look `[arc, slit, open_o, frown]`; none when features and mouth are not drawn.
     #[serde(skip)]
-    pub details: Option<[f64; 2]>,
+    pub details: Option<[f64; 4]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -377,21 +380,28 @@ impl PreparedAvatar {
     /// The colors a 3D material projects onto that shape in `frame`; none without features or mouth.
     pub fn paint(&self, frame: &AvatarFrame) -> Option<SurfacePaint> {
         let p = &self.0;
-        let [arc, slit] = frame.surface.details?;
+        let [arc, slit, open_o, frown] = frame.surface.details?;
         // The mouth moves in small steps, so easing between moods redraws it a few times, not always.
         let step = |v: f64| js_round(v.clamp(0.0, 1.0) * 24.0) / 24.0;
-        let (arc, slit) = (step(arc), step(slit));
+        let (arc, slit, open_o, frown) = (step(arc), step(slit), step(open_o), step(frown));
         let painted = |f: &Piece| {
             (f.fill.hex(&frame.color, &frame.ink).to_string(), f.painted().clone())
         };
         let mut layers: Vec<_> = p.features.iter().map(painted).collect();
         let back = p.features.iter().filter(|f| f.skin.is_some()).map(painted).collect();
-        let mouth = p.def.details.mouth.map(|m| mouth_shape(m, arc, slit));
+        let mouth = p
+            .def
+            .details
+            .mouth
+            .map(|m| mouth_shape_expressive(m, arc, slit, open_o, frown));
         if let Some(mouth) = mouth {
             layers.push((frame.ink.clone(), vec![mouth_outline(mouth)]));
         }
         let shape = to_base36(hash_string(&format!("{:?}", p.def.details)));
-        let key = format!("{}|{shape}|{}|{}|{arc}|{slit}", p.id, frame.color, frame.ink);
+        let key = format!(
+            "{}|{shape}|{}|{}|{arc}|{slit}|{open_o}|{frown}",
+            p.id, frame.color, frame.ink
+        );
         Some(SurfacePaint { key, layers, back, mouth })
     }
 
@@ -933,6 +943,7 @@ struct MarkEffect {
     box_: Box2D,
     matrix: Matrix,
     round: bool,
+    fill: Option<String>,
 }
 
 struct Effects {
@@ -945,12 +956,12 @@ fn effects_of(
     p: &Prepared,
     pose: &Pose,
     options: &RenderOptions,
+    ink: &str,
     need_ribbon_path: bool,
 ) -> Effects {
     let b = p.vol.bounds;
     let time = options.time.filter(|v| v.is_finite()).unwrap_or(0.0);
     let still = options.reduced_motion;
-    let [cx, cy] = pivot_of(b);
     let ribbons = if still || pose.ribbons <= 0.01 {
         Vec::new()
     } else {
@@ -1022,18 +1033,23 @@ fn effects_of(
                 0.0,
             ];
             let m = mat_mul(
-                about(cx, cy, turn),
-                mat_mul(
-                    translate(part.x, part.y),
-                    [part.scale, 0.0, 0.0, part.scale, 0.0, 0.0],
-                ),
+                translate(part.x, part.y),
+                mat_mul(turn, [part.scale, 0.0, 0.0, part.scale, 0.0, 0.0]),
             );
+            let resolved_fill = part.fill.map(|f| {
+                if f == "ink" {
+                    ink.to_string()
+                } else {
+                    f
+                }
+            });
             MarkEffect {
                 id: format!("{}-{}", p.id, mark_id(&part.shape)),
                 d: part.d,
                 box_: part.box_,
                 matrix: m,
                 round: part.round,
+                fill: resolved_fill,
             }
         })
         .collect();
@@ -1083,6 +1099,7 @@ fn pose_of(p: &Prepared, options: &RenderOptions) -> Pose {
         reduced_motion: options.reduced_motion,
         view: options.view,
         blend: options.motion_blend.clone(),
+        reaction: options.reaction,
     })
 }
 
@@ -1118,7 +1135,7 @@ fn flat_frame_prepared(
     let b = p.vol.bounds;
     let pivot = pivot_of(b);
     let stack = active_stack(v);
-    let fx = effects_of(p, &pose, options, size.is_none());
+    let fx = effects_of(p, &pose, options, &ink, size.is_none());
     let shrink_mat = if fx.body > 0.0 && fx.body < 1.0 {
         Some(about(pivot[0], pivot[1], [fx.body, 0.0, 0.0, fx.body, 0.0, 0.0]))
     } else {
@@ -1204,6 +1221,7 @@ fn flat_frame_prepared(
                         even_odd: s.even_odd,
                         box_: s.box_,
                         round: false,
+                        fill: None,
                     });
                     id
                 };
@@ -1227,7 +1245,14 @@ fn flat_frame_prepared(
         let mut eye_floor = [f64::NEG_INFINITY; 2];
         if details {
             let mouth = p.def.details.mouth.map(|m| {
-                p.mouth_piece(mouth_shape(m, pose.eyes.arc, pose.eyes.slit))
+                let smile = (pose.eyes.arc + pose.eyes.star).clamp(0.0, 1.0);
+                p.mouth_piece(mouth_shape_expressive(
+                    m,
+                    smile,
+                    (pose.eyes.slit + pose.eyes.sleep).clamp(0.0, 1.0),
+                    pose.mouth_open,
+                    pose.mouth_frown,
+                ))
             });
             let centers = eye_centers(p.def.eyes);
             let ground = p.relief.as_ref().map_or(&p.vol, |(vol, _)| vol);
@@ -1357,25 +1382,28 @@ fn flat_frame_prepared(
     shapes.extend(items.into_iter().map(|(_, s)| s));
     shapes.extend(front_ribbons);
 
-    let mut id_to_d: HashMap<String, String> = path_order
+    let mut id_to_sig: HashMap<String, (String, Option<String>)> = path_order
         .iter()
-        .map(|fp| (fp.id.clone(), fp.d.clone()))
+        .map(|fp| (fp.id.clone(), (fp.d.clone(), fp.fill.clone())))
         .collect();
     for (i, mark) in fx.marks.into_iter().enumerate() {
-        let id = match id_to_d.get(&mark.id) {
-            Some(existing_d) if existing_d != &mark.d => {
-                format!("{}-{}", mark.id, to_base36(hash_string(&mark.d)))
+        let sig = (mark.d.clone(), mark.fill.clone());
+        let id = match id_to_sig.get(&mark.id) {
+            Some(existing) if existing != &sig => {
+                let tag = format!("{}|{}", mark.d, mark.fill.as_deref().unwrap_or(""));
+                format!("{}-{}", mark.id, to_base36(hash_string(&tag)))
             }
             _ => mark.id.clone(),
         };
-        if !id_to_d.contains_key(&id) {
-            id_to_d.insert(id.clone(), mark.d.clone());
+        if !id_to_sig.contains_key(&id) {
+            id_to_sig.insert(id.clone(), sig);
             path_order.push(FramePath {
                 id: id.clone(),
                 d: mark.d,
                 even_odd: false,
                 box_: mark.box_,
                 round: mark.round,
+                fill: mark.fill,
             });
         }
         shapes.push(FrameShape::Slice {
@@ -1396,7 +1424,12 @@ fn flat_frame_prepared(
             view: v,
             scale: fx.body,
             eyes: if fx.body > 0.0 { eyes } else { Vec::new() },
-            details: shows_details(p, options).then_some([pose.eyes.arc, pose.eyes.slit]),
+            details: shows_details(p, options).then_some([
+                (pose.eyes.arc + pose.eyes.star).clamp(0.0, 1.0),
+                (pose.eyes.slit + pose.eyes.sleep).clamp(0.0, 1.0),
+                pose.mouth_open,
+                pose.mouth_frown,
+            ]),
         },
         body_matrix: shrink(identity_matrix()),
     }
@@ -1510,6 +1543,11 @@ fn serialize_avatar_svg(frame: &AvatarFrame, size_opt: Option<f64>) -> String {
     out.push_str(r#"" fill=""#);
     out.push_str(&frame.color);
     out.push_str(r#"">"#);
+    let path_fills: HashMap<&str, Option<&str>> = frame
+        .paths
+        .iter()
+        .map(|fp| (fp.id.as_str(), fp.fill.as_deref()))
+        .collect();
     for s in &frame.shapes {
         match s {
             FrameShape::Slice { path, matrix, .. } => {
@@ -1517,7 +1555,13 @@ fn serialize_avatar_svg(frame: &AvatarFrame, size_opt: Option<f64>) -> String {
                 out.push_str(path);
                 out.push_str(r#"" transform=""#);
                 push_mat(&mut out, *matrix);
-                out.push_str(r#""/>"#);
+                out.push('"');
+                if let Some(Some(fill)) = path_fills.get(path.as_str()) {
+                    out.push_str(r#" fill=""#);
+                    out.push_str(fill);
+                    out.push('"');
+                }
+                out.push_str("/>");
             }
             FrameShape::Eye { matrix, mark, .. } => {
                 out.push_str(r#"<g transform=""#);
@@ -1689,7 +1733,8 @@ pub fn scene_frame(def: &AvatarDefinition, options: &RenderOptions) -> Result<Sc
     let states = eye_states(&p, &pose);
     let stack = active_stack(v);
     let kept = slice_detail(&p, stack, options.size);
-    let fx = effects_of(&p, &pose, options, true);
+    let ink = normalized_color(options.eye_color.as_deref(), DEFAULT_EYE_COLOR);
+    let fx = effects_of(&p, &pose, options, &ink, true);
     let piece = |front: bool| -> String {
         fx.ribbons
             .iter()

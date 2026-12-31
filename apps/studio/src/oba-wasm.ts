@@ -8,7 +8,6 @@ import {
   mountAvatar as mountWasmAvatar,
   fluffy,
   glass,
-  matte,
   metal,
   type AvatarDefinition,
   type AvatarDetail,
@@ -20,15 +19,27 @@ import {
   type MountedAvatar,
 } from '@orbiq-one/bot-mascot-wasm/mount';
 
-export { fluffy, glass, matte, metal };
+export { fluffy, glass, metal };
 export type { AvatarDefinition, AvatarDetail, AvatarMaterial, AvatarMood, AvatarOptions, AvatarSilhouette, AvatarState, MountedAvatar };
 
 export const DEFAULT_COLOR = '#ff6a1a';
 export const DEFAULT_EYE_COLOR = '#151515';
 export const DEFAULT_DEPTH = 6;
 
-export const STATES: readonly AvatarState[] = ['idle', 'thinking', 'working', 'waiting', 'blocked', 'done'];
-export const MOODS: readonly AvatarMood[] = ['neutral', 'happy'];
+export const STATES: readonly AvatarState[] = [
+  'idle',
+  'listening',
+  'thinking',
+  'working',
+  'speaking',
+  'waiting',
+  'question',
+  'blocked',
+  'error',
+  'sleeping',
+  'done',
+];
+export const MOODS: readonly AvatarMood[] = ['neutral', 'happy', 'excited', 'curious', 'surprised'];
 
 export type ValidationResult =
   | { ok: true; value: AvatarDefinition }

@@ -73,30 +73,45 @@ pub struct AvatarDefinition {
 pub enum AvatarState {
     #[default]
     Idle,
+    Listening,
     Thinking,
     Working,
+    Speaking,
     Waiting,
+    Question,
     Blocked,
+    Error,
+    Sleeping,
     Done,
 }
 
 impl AvatarState {
     pub const ALL: &'static [AvatarState] = &[
         AvatarState::Idle,
+        AvatarState::Listening,
         AvatarState::Thinking,
         AvatarState::Working,
+        AvatarState::Speaking,
         AvatarState::Waiting,
+        AvatarState::Question,
         AvatarState::Blocked,
+        AvatarState::Error,
+        AvatarState::Sleeping,
         AvatarState::Done,
     ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             AvatarState::Idle => "idle",
+            AvatarState::Listening => "listening",
             AvatarState::Thinking => "thinking",
             AvatarState::Working => "working",
+            AvatarState::Speaking => "speaking",
             AvatarState::Waiting => "waiting",
+            AvatarState::Question => "question",
             AvatarState::Blocked => "blocked",
+            AvatarState::Error => "error",
+            AvatarState::Sleeping => "sleeping",
             AvatarState::Done => "done",
         }
     }
@@ -104,10 +119,15 @@ impl AvatarState {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "idle" => Some(AvatarState::Idle),
+            "listening" => Some(AvatarState::Listening),
             "thinking" => Some(AvatarState::Thinking),
             "working" => Some(AvatarState::Working),
+            "speaking" => Some(AvatarState::Speaking),
             "waiting" => Some(AvatarState::Waiting),
+            "question" => Some(AvatarState::Question),
             "blocked" => Some(AvatarState::Blocked),
+            "error" => Some(AvatarState::Error),
+            "sleeping" => Some(AvatarState::Sleeping),
             "done" => Some(AvatarState::Done),
             _ => None,
         }
@@ -120,15 +140,27 @@ pub enum AvatarMood {
     #[default]
     Neutral,
     Happy,
+    Excited,
+    Curious,
+    Surprised,
 }
 
 impl AvatarMood {
-    pub const ALL: &'static [AvatarMood] = &[AvatarMood::Neutral, AvatarMood::Happy];
+    pub const ALL: &'static [AvatarMood] = &[
+        AvatarMood::Neutral,
+        AvatarMood::Happy,
+        AvatarMood::Excited,
+        AvatarMood::Curious,
+        AvatarMood::Surprised,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             AvatarMood::Neutral => "neutral",
             AvatarMood::Happy => "happy",
+            AvatarMood::Excited => "excited",
+            AvatarMood::Curious => "curious",
+            AvatarMood::Surprised => "surprised",
         }
     }
 
@@ -136,6 +168,9 @@ impl AvatarMood {
         match s {
             "neutral" => Some(AvatarMood::Neutral),
             "happy" => Some(AvatarMood::Happy),
+            "excited" => Some(AvatarMood::Excited),
+            "curious" => Some(AvatarMood::Curious),
+            "surprised" => Some(AvatarMood::Surprised),
             _ => None,
         }
     }
@@ -254,6 +289,22 @@ impl AvatarDetail {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReactionKind {
+    Poke,
+    Pet,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ReactionInput {
+    pub kind: ReactionKind,
+    /// Strength in `0..=1`.
+    pub intensity: f64,
+    /// Seconds since the reaction started (or continuous pet timer).
+    pub age: f64,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct RenderOptions {
     pub color: Option<String>,
@@ -268,6 +319,7 @@ pub struct RenderOptions {
     pub motion: Option<AvatarMotion>,
     pub state_age: Option<f64>,
     pub motion_blend: Option<AvatarMotionBlend>,
+    pub reaction: Option<ReactionInput>,
     pub reduced_motion: bool,
     pub detail: AvatarDetail,
 }

@@ -24,6 +24,9 @@ export function Settings({ look, systemReduced, onLook }: { look: LookState; sys
           <div className="settings-row">
             <Switch label="Eyes follow cursor" hint="The live avatar looks at your pointer." checked={look.followCursor} onChange={(followCursor) => onLook({ followCursor })} />
           </div>
+          <div className="settings-row">
+            <Switch label="React to clicks & petting" hint="Click to poke or rub the cursor over the bot to pet it." checked={look.interactive} onChange={(interactive) => onLook({ interactive })} />
+          </div>
           <div className="settings-row settings-stack">
             <span className="settings-label" id="settings-motion">
               Motion

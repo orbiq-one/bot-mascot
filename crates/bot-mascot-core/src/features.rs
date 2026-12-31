@@ -507,14 +507,31 @@ pub struct MouthShape {
 
 /// A smile that opens as the mood turns happy (`arc`) and flattens as the eyes narrow to slits (`slit`).
 pub fn mouth_shape(m: AvatarMouth, arc: f64, slit: f64) -> MouthShape {
+    mouth_shape_expressive(m, arc, slit, 0.0, 0.0)
+}
+
+/// Full expressive mouth: smile (`arc`), flat (`slit`), rounded O-mouth (`open_o`), and frown (`frown`).
+pub fn mouth_shape_expressive(
+    m: AvatarMouth,
+    arc: f64,
+    slit: f64,
+    open_o: f64,
+    frown: f64,
+) -> MouthShape {
     let arc = arc.clamp(0.0, 1.0);
+    let slit = slit.clamp(0.0, 1.0);
+    let open_o = open_o.clamp(0.0, 1.0);
+    let frown = frown.clamp(0.0, 1.0);
     let w = m.width;
+    let smile_sag = (0.2 - 0.14 * arc) * (1.0 - slit) * (1.0 - frown) * (1.0 - open_o * 0.7) * w;
+    let frown_sag = -0.22 * frown * w;
+    let o_sag = -0.06 * open_o * w;
     MouthShape {
         x: m.x,
-        y: m.y,
-        half: w / 2.0,
-        sag: (0.2 - 0.14 * arc) * (1.0 - slit.clamp(0.0, 1.0)) * w,
-        open: 0.42 * arc * w,
+        y: m.y + 0.08 * frown * w,
+        half: (w / 2.0) * (1.0 - 0.34 * open_o),
+        sag: smile_sag + frown_sag + o_sag,
+        open: ((0.42 * arc).max(0.44 * open_o)) * (1.0 - frown) * w,
         r: (0.16 * w).clamp(1.6, 2.8) / 2.0,
     }
 }

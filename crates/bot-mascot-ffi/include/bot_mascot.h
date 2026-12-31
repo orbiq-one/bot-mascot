@@ -15,9 +15,10 @@ extern "C" {
 // Create an avatar from up to 128 KiB of UTF-8 JSON with material, size (1–4096
 // pixels), and either shape (a preset ID or a string containing custom
 // definition JSON) or definition (an avatar definition object, v1 or v2, which
-// takes precedence). Optional: color, and detail ("full", the default, or
-// "simple" for the body and eyes alone). Returns an owned, nonzero handle, or 0
-// on failure.
+// takes precedence). Optional: color, detail ("full", the default, or "simple"
+// for the body and eyes alone), and bleed (0–100 viewBox units of transparent
+// overscan on each side of the 0..100 viewBox, default 0). Returns an owned,
+// nonzero handle, or 0 on failure.
 uintptr_t mascot_v1_new(const uint8_t *json, size_t len, uint8_t error[512]);
 
 // Check raw UTF-8 v1 AvatarDefinition JSON (id "custom", up to 32 KiB).

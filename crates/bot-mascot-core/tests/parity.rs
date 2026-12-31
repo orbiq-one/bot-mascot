@@ -163,3 +163,91 @@ fn gallery_validation_and_svg_rendering() {
         assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>"), "invalid SVG for {name}");
     }
 }
+
+#[test]
+fn new_states_moods_and_companion_marks() {
+    let mug = get_example("mug").unwrap();
+    let prepared = PreparedAvatar::new(&mug, None).unwrap();
+
+    // Every built-in state and mood renders valid SVG and frames.
+    for &state in AvatarState::ALL {
+        for &mood in AvatarMood::ALL {
+            let opts = RenderOptions {
+                state: Some(StateInput::BuiltIn(state)),
+                mood: Some(mood),
+                time: Some(1.1),
+                state_age: Some(0.25),
+                ..Default::default()
+            };
+            let frame = prepared.frame(&opts);
+            let svg = prepared.render_svg(&opts);
+            assert!(
+                svg.starts_with("<svg ") && svg.ends_with("</svg>"),
+                "invalid SVG for {state:?}/{mood:?}"
+            );
+            assert!(
+                !frame.shapes.is_empty(),
+                "empty shapes for {state:?}/{mood:?}"
+            );
+        }
+    }
+
+    // Companion-mark states keep the avatar body at full scale while floating marks alongside it.
+    for state in [
+        AvatarState::Listening,
+        AvatarState::Speaking,
+        AvatarState::Sleeping,
+    ] {
+        let frame = prepared.frame(&RenderOptions {
+            state: Some(StateInput::BuiltIn(state)),
+            time: Some(1.0),
+            state_age: Some(1.0),
+            ..Default::default()
+        });
+        assert!(
+            (frame.surface.scale - 1.0).abs() < 1e-9,
+            "{state:?} should keep body at full scale, got {}",
+            frame.surface.scale
+        );
+        let mark_count = frame
+            .shapes
+            .iter()
+            .filter(|s| matches!(s, bot_mascot_core::FrameShape::Slice { key, .. } if key.starts_with("mark-")))
+            .count();
+        assert!(mark_count > 0, "{state:?} should emit companion marks");
+        assert_eq!(frame.surface.eyes.len(), 2, "{state:?} should render both eyes");
+    }
+
+    // Error state keeps body visible with cross eyes and animated recoil/shiver.
+    let err_a = prepared.frame(&RenderOptions {
+        state: Some(StateInput::BuiltIn(AvatarState::Error)),
+        time: Some(0.1),
+        state_age: Some(0.1),
+        ..Default::default()
+    });
+    let err_b = prepared.frame(&RenderOptions {
+        state: Some(StateInput::BuiltIn(AvatarState::Error)),
+        time: Some(0.2),
+        state_age: Some(0.2),
+        ..Default::default()
+    });
+    assert!((err_a.surface.scale - 1.0).abs() < 1e-9);
+    assert_ne!(err_a.root, err_b.root, "error recoil should animate");
+
+    // Excited idle keeps body visible and adds floating sparkle marks.
+    let excited_idle = prepared.frame(&RenderOptions {
+        state: Some(StateInput::BuiltIn(AvatarState::Idle)),
+        mood: Some(AvatarMood::Excited),
+        time: Some(0.5),
+        state_age: Some(0.5),
+        ..Default::default()
+    });
+    assert!((excited_idle.surface.scale - 1.0).abs() < 1e-9);
+    assert!(
+        excited_idle
+            .shapes
+            .iter()
+            .any(|s| matches!(s, bot_mascot_core::FrameShape::Slice { key, .. } if key.starts_with("mark-"))),
+        "excited idle should emit sparkle companion marks"
+    );
+}

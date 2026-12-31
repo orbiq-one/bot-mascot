@@ -25,9 +25,11 @@ struct FlatBodyKey {
     color: String,
     ink: String,
     pixels: u32,
+    origin: [i32; 2],
+    span: i32,
     view: [i32; 4],
     body_scale: i32,
-    details: Option<[i32; 2]>,
+    details: Option<[i32; 4]>,
     paint_count: usize,
 }
 
@@ -45,16 +47,7 @@ struct GpuState {
     metal: Option<GlassRenderer>,
 }
 
-/// The fluffy-renderer finish that draws `material` (matte is fluffy without the pile).
-fn fluffy_finish(material: Material) -> FluffyFinish {
-    if material == Material::Matte {
-        FluffyFinish::Matte
-    } else {
-        FluffyFinish::Fluffy
-    }
-}
-
-/// Unified avatar renderer supporting `Flat`, `Fluffy`, `Glass`, `Matte`, and `Metal` materials.
+/// Unified avatar renderer supporting `Flat`, `Fluffy`, `Glass`, and `Metal` materials.
 pub struct AvatarRenderer {
     gpu: Option<GpuState>,
     path_cache: HashMap<String, (String, Option<Path>)>,
@@ -225,7 +218,7 @@ impl AvatarRenderer {
         let gpu = self.gpu.as_mut()?;
         match material {
             Material::Flat => None,
-            Material::Fluffy | Material::Matte => {
+            Material::Fluffy => {
                 let r = gpu
                     .fluffy
                     .get_or_insert_with(|| FluffyRenderer::new(&gpu.device, &gpu.queue));
@@ -240,7 +233,7 @@ impl AvatarRenderer {
                     eyes,
                     paint,
                     scale,
-                    fluffy_finish(material),
+                    FluffyFinish::Fluffy,
                 ))
             }
             Material::Glass => {
@@ -388,7 +381,7 @@ impl AvatarRenderer {
         let gpu = self.gpu.as_mut()?;
         match material {
             Material::Flat => None,
-            Material::Fluffy | Material::Matte => {
+            Material::Fluffy => {
                 let r = gpu
                     .fluffy
                     .get_or_insert_with(|| FluffyRenderer::new(&gpu.device, &gpu.queue));
@@ -404,7 +397,7 @@ impl AvatarRenderer {
                         eyes,
                         paint,
                         scale,
-                        fluffy_finish(material),
+                        FluffyFinish::Fluffy,
                     )
                     .await,
                 )
@@ -562,6 +555,23 @@ impl AvatarRenderer {
         pixels: u32,
         out: &mut [u8],
     ) -> Result<(), String> {
+        self.render_prepared_viewport_into(prepared, options, material, pixels, 0.0, 0.0, 100.0, out)
+    }
+
+    /// Render a pre-prepared avatar directly into `out` (`pixels * pixels * 4` bytes, premultiplied RGBA8)
+    /// covering a custom viewBox square `(origin_x, origin_y, span)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_prepared_viewport_into(
+        &mut self,
+        prepared: &PreparedAvatar,
+        options: &RenderOptions,
+        material: Material,
+        pixels: u32,
+        origin_x: f64,
+        origin_y: f64,
+        span: f64,
+        out: &mut [u8],
+    ) -> Result<(), String> {
         let expected = (pixels as usize)
             .checked_mul(pixels as usize)
             .and_then(|n| n.checked_mul(4))
@@ -569,17 +579,22 @@ impl AvatarRenderer {
         if out.len() != expected {
             return Err("incorrect pixel buffer size".into());
         }
+        if !span.is_finite() || span <= 0.0 {
+            return Err("viewport span must be positive and finite".into());
+        }
         out.fill(0);
         let mut live_opts = options.clone();
         if live_opts.size.is_none() {
-            live_opts.size = Some(pixels as f64);
+            live_opts.size = Some((pixels as f64 * (100.0 / span)).round().max(1.0));
         }
-        let scale = pixels as f64 / 100.0;
+        let scale = pixels as f64 / span;
+        let off_x = origin_x * scale;
+        let off_y = origin_y * scale;
         let frame = prepared.live_frame(&live_opts);
         if material == Material::Flat || live_opts.depth == Some(0.0) {
             let mut pm = PixmapMut::from_bytes(out, pixels, pixels)
                 .ok_or_else(|| "invalid pixmap size".to_string())?;
-            self.composite_frame_into(&mut pm, &frame, Material::Flat, None, scale, 0.0, 0.0);
+            self.composite_frame_into(&mut pm, &frame, Material::Flat, None, scale, off_x, off_y);
             return Ok(());
         }
 
@@ -602,7 +617,7 @@ impl AvatarRenderer {
         };
         let mut pm = PixmapMut::from_bytes(out, pixels, pixels)
             .ok_or_else(|| "invalid pixmap size".to_string())?;
-        self.composite_frame_into(&mut pm, &frame, material, coat.as_ref(), scale, 0.0, 0.0);
+        self.composite_frame_into(&mut pm, &frame, material, coat.as_ref(), scale, off_x, off_y);
         Ok(())
     }
 
@@ -684,13 +699,15 @@ impl AvatarRenderer {
         let pixels = pixmap.width();
         let can_cache_flat = material == Material::Flat
             && coat.is_none()
-            && off_x == 0.0
-            && off_y == 0.0
             && pixels == pixmap.height()
-            && (scale - pixels as f64 / 100.0).abs() < 1e-6;
+            && scale > 0.0
+            && scale.is_finite();
+        let origin_x = if scale > 0.0 { off_x / scale } else { 0.0 };
+        let origin_y = if scale > 0.0 { off_y / scale } else { 0.0 };
+        let span = if scale > 0.0 { pixels as f64 / scale } else { 100.0 };
 
         let flat_body_key = if can_cache_flat {
-            flat_body_key(frame, pixels)
+            flat_body_key(frame, pixels, origin_x, origin_y, span)
         } else {
             None
         };
@@ -728,12 +745,12 @@ impl AvatarRenderer {
                                 FillRule::Winding
                             };
                             if let Some((_, Some(sk_path))) = self.path_cache.get(path.as_str()) {
-                                let tf = matrix_to_skia(*matrix, scale, 0.0, 0.0);
+                                let tf = matrix_to_skia(*matrix, scale, off_x, off_y);
                                 body_mut.fill_path(sk_path, &fill_paint, rule, tf, None);
                             }
                         }
                         FrameShape::Paint { matrix, loops, fill, .. } => {
-                            let tf = matrix_to_skia(*matrix, scale, 0.0, 0.0);
+                            let tf = matrix_to_skia(*matrix, scale, off_x, off_y);
                             paint_loops_on_pixmap_mut(&mut body_mut, loops, fill, tf);
                         }
                         _ => {}
@@ -762,7 +779,7 @@ impl AvatarRenderer {
                     FrameShape::Slice { key: skey, path, matrix } => {
                         if skey.starts_with("mark-") {
                             let m = mat_mul(frame.root, *matrix);
-                            let tf = matrix_to_skia(m, scale, 0.0, 0.0);
+                            let tf = matrix_to_skia(m, scale, off_x, off_y);
                             if let Some(fp) = frame.paths.iter().find(|fp| fp.id == *path) {
                                 let rule = if fp.even_odd {
                                     FillRule::EvenOdd
@@ -774,23 +791,32 @@ impl AvatarRenderer {
                                     self.path_cache.insert(fp.id.clone(), (fp.d.clone(), parsed));
                                 }
                                 if let Some((_, Some(sk_path))) = self.path_cache.get(path.as_str()) {
-                                    pixmap.fill_path(sk_path, &fill_paint, rule, tf, None);
+                                    if let Some(hex) = fp.fill.as_deref() {
+                                        let mut p = Paint {
+                                            anti_alias: true,
+                                            ..Default::default()
+                                        };
+                                        p.set_color(hex_to_sk_color(hex, DEFAULT_COLOR));
+                                        pixmap.fill_path(sk_path, &p, rule, tf, None);
+                                    } else {
+                                        pixmap.fill_path(sk_path, &fill_paint, rule, tf, None);
+                                    }
                                     drew_any = true;
                                 }
                             }
                         } else if !body_painted {
                             body_painted = true;
                             if let Some(cached) = &self.flat_body_cache {
-                                let root_tf = matrix_to_skia(frame.root, scale, 0.0, 0.0);
+                                let root_tf = matrix_to_skia(frame.root, scale, off_x, off_y);
                                 draw_rgba_rect_bounded(
                                     pixmap,
                                     cached.pixmap.data(),
                                     pixels,
                                     cached.bounds,
-                                    0.0,
-                                    0.0,
-                                    100.0,
-                                    100.0,
+                                    origin_x,
+                                    origin_y,
+                                    span,
+                                    span,
                                     root_tf,
                                     !drew_any,
                                 );
@@ -802,16 +828,16 @@ impl AvatarRenderer {
                         if !body_painted {
                             body_painted = true;
                             if let Some(cached) = &self.flat_body_cache {
-                                let root_tf = matrix_to_skia(frame.root, scale, 0.0, 0.0);
+                                let root_tf = matrix_to_skia(frame.root, scale, off_x, off_y);
                                 draw_rgba_rect_bounded(
                                     pixmap,
                                     cached.pixmap.data(),
                                     pixels,
                                     cached.bounds,
-                                    0.0,
-                                    0.0,
-                                    100.0,
-                                    100.0,
+                                    origin_x,
+                                    origin_y,
+                                    span,
+                                    span,
                                     root_tf,
                                     !drew_any,
                                 );
@@ -821,13 +847,13 @@ impl AvatarRenderer {
                     }
                     FrameShape::Eye { matrix, mark, .. } => {
                         let m = mat_mul(frame.root, *matrix);
-                        let tf = matrix_to_skia(m, scale, 0.0, 0.0);
+                        let tf = matrix_to_skia(m, scale, off_x, off_y);
                         paint_eye_on_pixmap_mut(pixmap, mark, ink_color, tf);
                         drew_any = true;
                     }
                     FrameShape::Ribbon { d, matrix, gradient, points, .. } => {
                         let m = mat_mul(frame.root, *matrix);
-                        let tf = matrix_to_skia(m, scale, 0.0, 0.0);
+                        let tf = matrix_to_skia(m, scale, off_x, off_y);
                         paint_ribbon_on_pixmap_mut(pixmap, d, points, gradient, tf);
                         drew_any = true;
                     }
@@ -864,6 +890,7 @@ impl AvatarRenderer {
                         FillRule::Winding
                     };
                     if key.starts_with("mark-") {
+                        let mark_color = fp.fill.as_deref().unwrap_or(&frame.color);
                         let drew = self.draw_material_mark(
                             pixmap,
                             material,
@@ -871,7 +898,7 @@ impl AvatarRenderer {
                             fp.box_,
                             fp.round,
                             scale,
-                            &frame.color,
+                            mark_color,
                             tf,
                         );
                         if !drew {
@@ -880,7 +907,16 @@ impl AvatarRenderer {
                                 self.path_cache.insert(fp.id.clone(), (fp.d.clone(), parsed));
                             }
                             if let Some((_, Some(sk_path))) = self.path_cache.get(path.as_str()) {
-                                pixmap.fill_path(sk_path, &fill_paint, rule, tf, None);
+                                if let Some(hex) = fp.fill.as_deref() {
+                                    let mut p = Paint {
+                                        anti_alias: true,
+                                        ..Default::default()
+                                    };
+                                    p.set_color(hex_to_sk_color(hex, DEFAULT_COLOR));
+                                    pixmap.fill_path(sk_path, &p, rule, tf, None);
+                                } else {
+                                    pixmap.fill_path(sk_path, &fill_paint, rule, tf, None);
+                                }
                             }
                         }
                         drew_any = true;
@@ -1076,7 +1112,13 @@ fn build_mark_outline_volume(
     Some((vol, scale, cx, cy, format!("mark|{key}")))
 }
 
-fn flat_body_key(frame: &AvatarFrame, pixels: u32) -> Option<FlatBodyKey> {
+fn flat_body_key(
+    frame: &AvatarFrame,
+    pixels: u32,
+    origin_x: f64,
+    origin_y: f64,
+    span: f64,
+) -> Option<FlatBodyKey> {
     let mut path_id: Option<&str> = None;
     let mut paint_count = 0usize;
     for shape in &frame.shapes {
@@ -1094,14 +1136,17 @@ fn flat_body_key(frame: &AvatarFrame, pixels: u32) -> Option<FlatBodyKey> {
     let v = frame.surface.view;
     let q40 = |x: f64| (x * 40.0).round() as i32;
     let q24 = |x: f64| (x * 24.0).round() as i32;
+    let q100 = |x: f64| (x * 100.0).round() as i32;
     Some(FlatBodyKey {
         path_id: path_id.to_string(),
         color: frame.color.clone(),
         ink: frame.ink.clone(),
         pixels,
+        origin: [q100(origin_x), q100(origin_y)],
+        span: q100(span),
         view: [q40(v.s_y), q40(v.c_y), q40(v.s_p), q40(v.c_p)],
         body_scale: q40(frame.body_matrix[0]),
-        details: frame.surface.details.map(|[a, s]| [q24(a), q24(s)]),
+        details: frame.surface.details.map(|[a, s, o, f]| [q24(a), q24(s), q24(o), q24(f)]),
         paint_count,
     })
 }

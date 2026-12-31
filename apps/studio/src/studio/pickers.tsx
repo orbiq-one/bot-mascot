@@ -10,16 +10,24 @@ import type { Choice } from "./ui";
 
 export const STATES: Choice<AvatarState>[] = [
   { value: "idle", label: "Idle", hint: "Calm, looking around" },
-  { value: "thinking", label: "Thinking", hint: "Three dots, taking turns" },
-  { value: "working", label: "Working", hint: "Busy, with ribbons sweeping round" },
-  { value: "waiting", label: "Waiting", hint: "Leaning, eyes flat" },
-  { value: "blocked", label: "Blocked", hint: "An exclamation mark" },
+  { value: "listening", label: "Listening", hint: "Leans in attentively with pulsing audio bars" },
+  { value: "thinking", label: "Thinking", hint: "Tilts thoughtfully with rising thought bubbles" },
+  { value: "working", label: "Working", hint: "Focused, darting eyes" },
+  { value: "speaking", label: "Speaking", hint: "Lively speech bounce with floating pulse orbs" },
+  { value: "waiting", label: "Waiting", hint: "Patient sway and expectant glances" },
+  { value: "question", label: "Question", hint: "Inquisitive head tilt with a floating question mark" },
+  { value: "blocked", label: "Blocked", hint: "Alerted with a hopping exclamation mark" },
+  { value: "error", label: "Error", hint: "Startled shake with dizzy X eyes" },
+  { value: "sleeping", label: "Sleeping", hint: "Cozy droop, closed lashes, drifting zZz" },
   { value: "done", label: "Done", hint: "Spins inside a cage of ribbons, then rests" },
 ];
 
 export const MOODS: Choice<AvatarMood>[] = [
   { value: "neutral", label: "Neutral", hint: "Plain eyes" },
   { value: "happy", label: "Happy", hint: "Smiling arcs; hops when idle" },
+  { value: "excited", label: "Excited", hint: "Sparkling star eyes; double-hops with sparkles when idle" },
+  { value: "curious", label: "Curious", hint: "Asymmetric inquisitive eyes and playful head tilt" },
+  { value: "surprised", label: "Surprised", hint: "Wide round eyes with a startled pop" },
 ];
 
 /* A radio group: one stop in the tab order, arrow keys (and Home/End) move the choice. */
@@ -106,6 +114,21 @@ function Eyes({ mood }: { mood: AvatarMood }) {
     <svg className="eyes-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
       {mood === "happy" ? (
         <path d="M4.5 15c.9-4.6 5.1-4.6 6 0M13.5 15c.9-4.6 5.1-4.6 6 0" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+      ) : mood === "excited" ? (
+        <>
+          <path d="M7.5 6.2L8.9 10.6L13.2 12L8.9 13.4L7.5 17.8L6.1 13.4L1.8 12L6.1 10.6Z" fill="currentColor" />
+          <path d="M16.5 6.2L17.9 10.6L22.2 12L17.9 13.4L16.5 17.8L15.1 13.4L10.8 12L15.1 10.6Z" fill="currentColor" />
+        </>
+      ) : mood === "curious" ? (
+        <>
+          <rect x="5.2" y="9.2" width="4.4" height="6.8" rx="2.2" fill="currentColor" />
+          <circle cx="16.4" cy="11.6" r="3.9" fill="currentColor" />
+        </>
+      ) : mood === "surprised" ? (
+        <>
+          <circle cx="7.6" cy="12" r="3.8" fill="currentColor" />
+          <circle cx="16.4" cy="12" r="3.8" fill="currentColor" />
+        </>
       ) : (
         <>
           <rect x="6" y="6.5" width="3.8" height="11" rx="1.9" fill="currentColor" />
@@ -126,7 +149,6 @@ const MATERIALS: Choice<MaterialName>[] = [
   { value: "flat", label: "Flat", hint: "Solid color" },
   { value: "fluffy", label: "Fluffy", hint: "Brushed fur" },
   { value: "glass", label: "Glass", hint: "Glossy glass" },
-  { value: "matte", label: "Matte", hint: "Soft clay" },
   { value: "metal", label: "Metal", hint: "Brushed metal" },
 ];
 
@@ -156,17 +178,6 @@ function Face({ material }: { material: MaterialName }) {
         <path d="M7.4 14.6 14.6 7.4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" opacity="0.6" />
         <rect x="8.9" y="10.2" width="2" height="3.8" rx="1" fill="currentColor" />
         <rect x="13.1" y="10.2" width="2" height="3.8" rx="1" fill="currentColor" />
-      </svg>
-    );
-  }
-  if (material === "matte") {
-    // Flat's face, half lit: a soft shadow and no highlight.
-    return (
-      <svg className="face-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <circle cx="12" cy="12" r="8" fill="currentColor" fillOpacity="0.45" />
-        <path d="M4.6 15.1a8 8 0 0 0 14.8 0a9.4 9.4 0 0 1-14.8 0Z" fill="currentColor" />
-        <rect x="8.9" y="9.2" width="2" height="4.2" rx="1" fill="currentColor" />
-        <rect x="13.1" y="9.2" width="2" height="4.2" rx="1" fill="currentColor" />
       </svg>
     );
   }

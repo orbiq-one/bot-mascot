@@ -86,11 +86,25 @@ public struct BotAvatar: View {
         }
     }
 
+    /// ViewBox units of transparent overscan on each side of 0..100 so ribbons, bounce, marks, and
+    /// fluffy fur bleed naturally outside the layout box without clipping.
+    private static let canvasBleed: CGFloat = 40
+    private static let canvasSpan: CGFloat = 100 + 2 * canvasBleed
+
     public var body: some View {
         GeometryReader { geometry in
             let size = rasterSize(geometry.size)
+            let side = min(geometry.size.width, geometry.size.height)
+            let surfaceSide = side * (Self.canvasSpan / 100)
             let request = Request(
-                options: AvatarOptions(source: source, material: material, color: color, size: size, detail: detail),
+                options: AvatarOptions(
+                    source: source,
+                    material: material,
+                    color: color,
+                    size: size,
+                    detail: detail,
+                    bleed: Double(Self.canvasBleed)
+                ),
                 state: state,
                 mood: mood,
                 reducedMotion: reducedMotion,
@@ -107,6 +121,8 @@ public struct BotAvatar: View {
                         }
                     }
                 )
+                .frame(width: surfaceSide, height: surfaceSide)
+                .allowsHitTesting(false)
                 .opacity(failed ? 0 : 1)
 
                 if failed {
@@ -123,10 +139,11 @@ public struct BotAvatar: View {
     }
 
     private func rasterSize(_ size: CGSize) -> Int {
-        let pixels = min(size.width, size.height) * displayScale
-        guard pixels.isFinite, pixels > 0 else { return 0 }
+        let basePixels = min(size.width, size.height) * displayScale
+        guard basePixels.isFinite, basePixels > 0 else { return 0 }
+        let pixels = min(basePixels, 512) * (Self.canvasSpan / 100)
         // Avoid reinitializing Rust for every point of a live window resize.
-        return Int((min(pixels, 512) / 16).rounded(.up)) * 16
+        return Int((pixels / 16).rounded(.up)) * 16
     }
 
     private func draw(_ request: Request) async {

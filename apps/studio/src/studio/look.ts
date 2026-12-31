@@ -3,7 +3,7 @@ import DEFAULT_COLORS from "../../../../gallery/colors.json";
 
 export type MotionPreference = "system" | "reduced" | "full";
 
-export type MaterialName = 'flat' | 'fluffy' | 'glass' | 'matte' | 'metal';
+export type MaterialName = 'flat' | 'fluffy' | 'glass' | 'metal';
 
 export interface LookState {
   /** Colors picked for avatars, by library key; an avatar not in here shows its default color. */
@@ -14,6 +14,8 @@ export interface LookState {
   state: AvatarState;
   mood: AvatarMood;
   followCursor: boolean;
+  /** React to clicking (poke) and stroking (petting) the mascot. */
+  interactive: boolean;
   motionPreference: MotionPreference;
 }
 
@@ -40,6 +42,7 @@ export const DEFAULT_LOOK: LookState = {
   state: "idle",
   mood: "neutral",
   followCursor: true,
+  interactive: true,
   motionPreference: "system",
 };
 
@@ -74,7 +77,7 @@ export function withColor(look: LookState, key: string, definition: AvatarDefini
 
 /** A material by name, from a stored look or a link. */
 export function readMaterial(value: unknown): MaterialName | undefined {
-  return value === "flat" || value === "fluffy" || value === "glass" || value === "matte" || value === "metal" ? value : undefined;
+  return value === "flat" || value === "fluffy" || value === "glass" || value === "metal" ? value : undefined;
 }
 
 /** Revive a stored look; anything missing or invalid falls back to the default. */
@@ -90,6 +93,7 @@ export function reviveLook(raw: unknown): LookState | undefined {
     material: readMaterial(r.material) ?? DEFAULT_LOOK.material,
     ...resolveLook({ state: r.state, mood: r.mood, motion: r.motion }),
     followCursor: typeof r.followCursor === "boolean" ? r.followCursor : true,
+    interactive: typeof r.interactive === "boolean" ? r.interactive : true,
     motionPreference: r.motionPreference === "reduced" || r.motionPreference === "full" ? r.motionPreference : "system",
   };
 }

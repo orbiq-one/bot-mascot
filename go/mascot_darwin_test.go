@@ -13,7 +13,7 @@ import (
 )
 
 func TestMaterials(t *testing.T) {
-	for _, m := range []mascot.Material{mascot.Flat, mascot.Fluffy, mascot.Glass, mascot.Matte, mascot.Metal} {
+	for _, m := range []mascot.Material{mascot.Flat, mascot.Fluffy, mascot.Glass, mascot.Metal} {
 		t.Run(string(m), func(t *testing.T) {
 			a, err := mascot.New(mascot.Options{Material: m, Size: 128, Color: "#ff6a1a"})
 			if err != nil {
@@ -56,7 +56,7 @@ func TestDefinition(t *testing.T) {
 		}
 		return img.Pix
 	}
-	for _, m := range []mascot.Material{mascot.Flat, mascot.Fluffy, mascot.Glass, mascot.Matte, mascot.Metal} {
+	for _, m := range []mascot.Material{mascot.Flat, mascot.Fluffy, mascot.Glass, mascot.Metal} {
 		t.Run(string(m), func(t *testing.T) {
 			full := render(mascot.Options{Definition: bear, Material: m, Size: 128})
 			simple := render(mascot.Options{Definition: bear, Material: m, Size: 128, Detail: mascot.Simple})
@@ -132,12 +132,39 @@ func TestClose(t *testing.T) {
 }
 
 func TestInvalidOptions(t *testing.T) {
-	for _, opt := range []mascot.Options{{Shape: "missing"}, {Material: "missing"}, {Size: -1}, {Size: 4097}} {
+	for _, opt := range []mascot.Options{{Shape: "missing"}, {Material: "missing"}, {Size: -1}, {Size: 4097}, {Bleed: -1}, {Bleed: 101}} {
 		if a, err := mascot.New(opt); err == nil {
 			a.Close()
 			t.Errorf("accepted %+v", opt)
 		}
 	}
+}
+
+func TestBleedOverscan(t *testing.T) {
+	a, err := mascot.New(mascot.Options{Shape: "mug", Material: mascot.Flat, Size: 180, Bleed: 40})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	a.SetState(mascot.Done)
+	img, err := a.Render(time.Now().Add(1200 * time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.RGBAAt(0, 0).A != 0 || img.RGBAAt(179, 179).A != 0 {
+		t.Fatal("expected transparent corners with bleed")
+	}
+	if img.RGBAAt(90, 90).A != 255 {
+		t.Fatal("expected opaque body at center")
+	}
+	for y := range 180 {
+		for x := range 180 {
+			if (x < 40 || x >= 140 || y < 40 || y >= 140) && img.RGBAAt(x, y).A > 0 {
+				return
+			}
+		}
+	}
+	t.Fatal("expected done ribbons to render into the bleed region")
 }
 
 const custom = `{"version":1,"id":"custom","name":"Test","body":{"path":"M15 20 L85 20 L85 80 L15 80 Z"},"eyes":{"x":50,"y":48,"spacing":20,"scale":1}}`

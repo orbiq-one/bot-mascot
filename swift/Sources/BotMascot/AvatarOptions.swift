@@ -2,17 +2,17 @@ import Foundation
 
 /// The surface of a bot mascot.
 public enum BotMaterial: String, CaseIterable, Encodable, Sendable {
-    case flat, fluffy, glass, matte, metal
+    case flat, fluffy, glass, metal
 }
 
 /// The activity the mascot should express.
 public enum BotState: String, CaseIterable, Encodable, Sendable {
-    case idle, thinking, working, waiting, blocked, done
+    case idle, listening, thinking, working, speaking, waiting, question, blocked, error, sleeping, done
 }
 
 /// The mascot's expression, independent of its activity.
 public enum BotMood: String, CaseIterable, Encodable, Sendable {
-    case neutral, happy
+    case neutral, happy, excited, curious, surprised
 }
 
 /// How much of an avatar with features is drawn.
@@ -37,12 +37,16 @@ struct AvatarOptions: Equatable, Sendable {
     let color: String?
     let size: Int
     var detail: BotDetail = .full
+    var bleed: Double = 0
 
     /// The options as the native library reads them.
     func json() throws -> Data {
         var fields: [String: Any] = [
             "material": material.rawValue, "size": size, "detail": detail.rawValue,
         ]
+        if bleed > 0 {
+            fields["bleed"] = bleed
+        }
         fields["color"] = color
         switch source {
         case .shape(let id):

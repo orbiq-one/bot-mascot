@@ -378,14 +378,14 @@ pub fn paint_flat_frame(
     let fill_color = hex_to_sk_color(&frame.color, DEFAULT_COLOR);
     let ink_color = hex_to_sk_color(&frame.ink, DEFAULT_EYE_COLOR);
 
-    let mut path_map: HashMap<&str, (Option<Path>, FillRule)> = HashMap::new();
+    let mut path_map: HashMap<&str, (Option<Path>, FillRule, Option<&str>)> = HashMap::new();
     for fp in &frame.paths {
         let rule = if fp.even_odd {
             FillRule::EvenOdd
         } else {
             FillRule::Winding
         };
-        path_map.insert(&fp.id, (svg_path_to_skia(&fp.d), rule));
+        path_map.insert(&fp.id, (svg_path_to_skia(&fp.d), rule, fp.fill.as_deref()));
     }
 
     let mut fill_paint = Paint {
@@ -399,8 +399,17 @@ pub fn paint_flat_frame(
             FrameShape::Slice { path, matrix, .. } => {
                 let m = mat_mul(frame.root, *matrix);
                 let tf = matrix_to_skia(m, scale, off_x, off_y);
-                if let Some((Some(sk_path), rule)) = path_map.get(path.as_str()) {
-                    pixmap.fill_path(sk_path, &fill_paint, *rule, tf, None);
+                if let Some((Some(sk_path), rule, custom_fill)) = path_map.get(path.as_str()) {
+                    if let Some(hex) = custom_fill {
+                        let mut p = Paint {
+                            anti_alias: true,
+                            ..Default::default()
+                        };
+                        p.set_color(hex_to_sk_color(hex, DEFAULT_COLOR));
+                        pixmap.fill_path(sk_path, &p, *rule, tf, None);
+                    } else {
+                        pixmap.fill_path(sk_path, &fill_paint, *rule, tf, None);
+                    }
                 }
             }
             FrameShape::Eye { matrix, mark, .. } => {

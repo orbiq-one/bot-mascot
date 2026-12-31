@@ -164,6 +164,7 @@ export function Studio({ look, setLook }: { look: LookState; setLook: Dispatch<S
           state={look.state}
           mood={look.mood}
           followCursor={look.followCursor}
+          interactive={look.interactive}
           reducedMotion={reducedMotion}
           reduced={reduced}
           view={view}
